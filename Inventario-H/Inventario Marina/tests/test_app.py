@@ -619,9 +619,9 @@ class InventoryFlowTests(unittest.TestCase):
 
         maintenance_page = self.client.get("/mantenimiento")
         self.assertEqual(maintenance_page.status_code, 200)
-        self.assertIn(b"Laptop mantenimiento", maintenance_page.data)
-        self.assertIn(b"Dar mantenimiento", maintenance_page.data)
-        self.assertIn(b"Baja", maintenance_page.data)
+        self.assertNotIn(b"Laptop mantenimiento", maintenance_page.data)
+        equipment_page = self.client.get("/")
+        self.assertIn(b"Dar mantenimiento", equipment_page.data)
 
         order_page = self.client.get("/mantenimiento/equipos/1/orden")
         self.assertEqual(order_page.status_code, 200)
@@ -667,6 +667,8 @@ class InventoryFlowTests(unittest.TestCase):
         self.assertEqual(order["technician_name"], "admin")
         self.assertEqual(order["equipment_status"], "Baja")
         self.assertEqual(order["received_by"], "Laura")
+        self.assertEqual(order["created_by"], "admin")
+        self.assertEqual(order["status"], "Activa")
         self.assertEqual(
             [tuple(material) for material in materials],
             [(1, "Fuente de poder"), (2, "Tornillos")],
@@ -676,7 +678,124 @@ class InventoryFlowTests(unittest.TestCase):
             f"OS-{date.today().isoformat().replace('-', '')}-0001".encode(),
             updated_page.data,
         )
-        self.assertIn(b"Fuera de servicio", updated_page.data)
+        self.assertIn(b"Activa", updated_page.data)
+        self.assertIn(b"order-status-activa", updated_page.data)
+
+        edit_page = self.client.get(f"/mantenimiento/ordenes/{order['id']}/editar")
+        self.assertEqual(edit_page.status_code, 200)
+        self.assertIn(b'value="2026-12-10"', edit_page.data)
+        self.assertIn(b"Terminar mantenimiento", edit_page.data)
+        edited = self.post(
+            f"/mantenimiento/ordenes/{order['id']}/editar",
+            {
+                "start_date": "2026-12-10",
+                "end_date": "2026-12-13",
+                "priority": "Media",
+                "service_types": ["Diagnóstico"],
+                "reported_failure": "No enciende",
+                "diagnosis": "Fuente reemplazada",
+                "equipment_condition": "Operativo",
+                "recommendations": "Revisar en un mes",
+                "material_quantity": ["1"],
+                "material_description": ["Fuente nueva"],
+                "received_by": "Laura",
+            },
+        )
+        self.assertEqual(edited.status_code, 302)
+        with inventory.app.app_context():
+            saved_order = inventory.queries.get_service_order(
+                inventory.get_db(), order["id"]
+            )
+            saved_materials = inventory.queries.list_service_order_materials(
+                inventory.get_db(), order["id"]
+            )
+        self.assertEqual(saved_order["diagnosis"], "Fuente reemplazada")
+        self.assertEqual(saved_order["duration_days"], 3)
+        self.assertEqual(
+            [(material["quantity"], material["description"]) for material in saved_materials],
+            [(1, "Fuente nueva")],
+        )
+
+        self.post(
+            f"/mantenimiento/ordenes/{order['id']}/editar",
+            {"status_action": "done"},
+        )
+        history_page = self.client.get(
+            f"/mantenimiento/ordenes/{order['id']}/historial"
+        )
+        self.assertEqual(history_page.status_code, 200)
+        self.assertIn(b"Creaci", history_page.data)
+        self.assertIn(b"Edici", history_page.data)
+        self.assertIn(b"Cambio de estado", history_page.data)
+        self.assertIn(b"admin", history_page.data)
+        self.assertIn(b"Hecha", self.client.get("/mantenimiento").data)
+
+        self.post(
+            f"/mantenimiento/ordenes/{order['id']}/editar",
+            {"status_action": "pending"},
+        )
+        self.assertEqual(
+            self.post(
+                f"/mantenimiento/ordenes/{order['id']}/archivar", {}
+            ).status_code,
+            302,
+        )
+        with inventory.app.app_context():
+            archived = inventory.queries.get_service_order(
+                inventory.get_db(), order["id"]
+            )
+        self.assertEqual(archived["status"], "Archivada")
+        self.assertIn(b"order-status-archivada", self.client.get("/mantenimiento").data)
+
+        second_order = self.post(
+            "/mantenimiento/equipos/1/orden",
+            {
+                "start_date": "2026-12-10",
+                "end_date": "2026-12-10",
+                "priority": "Baja",
+                "service_types": ["Diagnóstico"],
+                "reported_failure": "Prueba de eliminación",
+                "diagnosis": "Sin falla",
+                "equipment_condition": "Operativo",
+                "received_by": "Laura",
+            },
+        )
+        self.assertEqual(second_order.status_code, 302)
+        with inventory.app.app_context():
+            removable = inventory.get_db().execute(
+                "SELECT id, folio FROM service_orders WHERE folio LIKE '%-0002'"
+            ).fetchone()
+        self.assertIsNotNone(removable)
+        self.post(
+            f"/mantenimiento/ordenes/{removable['id']}/editar",
+            {"status_action": "cancel"},
+        )
+        with inventory.app.app_context():
+            self.assertEqual(
+                inventory.queries.get_service_order(
+                    inventory.get_db(), removable["id"]
+                )["status"],
+                "Archivada",
+            )
+        self.assertEqual(
+            self.post(
+                f"/mantenimiento/ordenes/{removable['id']}/eliminar", {}
+            ).status_code,
+            302,
+        )
+        with inventory.app.app_context():
+            self.assertIsNone(
+                inventory.queries.get_service_order(
+                    inventory.get_db(), removable["id"]
+                )
+            )
+            deleted_movement = inventory.get_db().execute(
+                "SELECT service_order_id, action, username FROM service_order_movements "
+                "WHERE folio=? AND action='Eliminación'",
+                (removable["folio"],),
+            ).fetchone()
+        self.assertIsNone(deleted_movement["service_order_id"])
+        self.assertEqual(deleted_movement["username"], "admin")
 
 
 if __name__ == "__main__":
