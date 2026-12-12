@@ -42,6 +42,16 @@ ROLE_LABELS = {
     "viewer": "Visualización",
 }
 EQUIPMENT_STATUSES = ("Activo", "En reparación", "Baja")
+SERVICE_TYPES = (
+    "Mantenimiento preventivo",
+    "Mantenimiento correctivo",
+    "Instalación o configuración",
+    "Diagnóstico",
+    "Limpieza",
+    "Otros",
+)
+SERVICE_PRIORITIES = ("Alta", "Media", "Baja")
+EQUIPMENT_CONDITIONS = ("Operativo", "Con limitaciones", "Fuera de servicio")
 MIN_PASSWORD_LENGTH = 8
 
 app = Flask(__name__)
@@ -380,6 +390,81 @@ def read_equipment_form(existing=None, admin=True):
     }
 
 
+def read_service_order_form(item):
+    """Valida los datos operativos y devuelve una orden con sus materiales."""
+    start_date = request.form.get("start_date", "").strip()
+    end_date = request.form.get("end_date", "").strip()
+    priority = request.form.get("priority", "")
+    service_types = request.form.getlist("service_types")
+    reported_failure = request.form.get("reported_failure", "").strip()
+    diagnosis = request.form.get("diagnosis", "").strip()
+    equipment_conditions = request.form.getlist("equipment_condition")
+    recommendations = request.form.get("recommendations", "").strip()
+    received_by = request.form.get("received_by", "").strip()
+
+    try:
+        start = date.fromisoformat(start_date)
+        end = date.fromisoformat(end_date)
+    except ValueError:
+        raise ValueError("Las fechas de inicio y término deben ser válidas.") from None
+    if end < start:
+        raise ValueError("La fecha de término no puede ser anterior a la fecha de inicio.")
+    if priority not in SERVICE_PRIORITIES:
+        raise ValueError("Selecciona una prioridad válida.")
+    if not service_types or any(value not in SERVICE_TYPES for value in service_types):
+        raise ValueError("Selecciona al menos un tipo de servicio válido.")
+    if not reported_failure or not diagnosis:
+        raise ValueError("Describe la falla reportada y el diagnóstico.")
+    if (
+        len(equipment_conditions) != 1
+        or equipment_conditions[0] not in EQUIPMENT_CONDITIONS
+    ):
+        raise ValueError("Selecciona un único estado operativo para el equipo.")
+    if not received_by:
+        raise ValueError("Captura el nombre de quien recibió el equipo.")
+
+    quantities = request.form.getlist("material_quantity")
+    descriptions = request.form.getlist("material_description")
+    materials = []
+    for quantity, description in zip(quantities, descriptions):
+        quantity = quantity.strip()
+        description = description.strip()
+        if not quantity and not description:
+            continue
+        try:
+            quantity_value = int(quantity)
+        except ValueError:
+            raise ValueError("La cantidad de cada refacción o material debe ser un número entero.") from None
+        if quantity_value <= 0 or not description:
+            raise ValueError("Cada refacción o material requiere una cantidad mayor a cero y una descripción.")
+        materials.append((quantity_value, description))
+
+    return {
+        "equipment_id": item["id"],
+        "equipment_type": item["equipment_type"],
+        "brand": item["brand"],
+        "model": item["model"],
+        "serial_number": item["serial_number"],
+        "area_name": item["area_name"],
+        "assigned_to": item["assigned_to"],
+        "equipment_status": item["status"],
+        "equipment_name": item["name"],
+        "start_date": start_date,
+        "end_date": end_date,
+        "duration_days": (end - start).days,
+        "priority": priority,
+        "service_types": "\n".join(service_types),
+        "reported_failure": reported_failure,
+        "diagnosis": diagnosis,
+        "equipment_condition": equipment_conditions[0],
+        "recommendations": recommendations,
+        "technician_user_id": g.user["id"],
+        "technician_name": g.user["username"],
+        "received_by": received_by,
+        "materials": materials,
+    }
+
+
 @app.route("/setup", methods=["GET", "POST"])
 def setup():
     """Permite crear el primer administrador; después la ruta deja de estar disponible."""
@@ -453,6 +538,61 @@ def index():
     )
     return render_template(
         "index.html", equipment=equipment, search_term=search_term
+    )
+
+
+@app.get("/mantenimiento")
+@login_required
+def maintenance():
+    """Muestra los equipos disponibles para mantenimiento y las órdenes generadas."""
+    db = get_db()
+    return render_template(
+        "maintenance.html",
+        equipment=queries.list_equipment_for_maintenance(db),
+        orders=queries.list_service_orders(db),
+    )
+
+
+@app.route("/mantenimiento/equipos/<int:equipment_id>/orden", methods=["GET", "POST"])
+@roles_required("admin", "standard")
+def service_order_create(equipment_id):
+    """Crea una orden de servicio a partir de los datos actuales del equipo."""
+    item = get_equipment(equipment_id)
+    if item is None:
+        abort(404)
+
+    db = get_db()
+    folio = queries.next_service_order_folio(db, date.today().isoformat().replace("-", ""))
+    if request.method == "POST":
+        try:
+            values = read_service_order_form(item)
+            values["folio"] = folio
+            values["created_at"] = datetime.now().astimezone().isoformat(timespec="seconds")
+            materials = values.pop("materials")
+            order_id = queries.insert_service_order(db, values)
+            for quantity, description in materials:
+                queries.insert_service_order_material(
+                    db, order_id, quantity, description
+                )
+            db.commit()
+            flash(f"Orden de servicio {folio} creada correctamente.", "success")
+            return redirect(url_for("maintenance"))
+        except (ValueError, sqlite3.IntegrityError) as error:
+            flash(
+                str(error)
+                if isinstance(error, ValueError)
+                else "No fue posible guardar la orden de servicio.",
+                "danger",
+            )
+
+    return render_template(
+        "service_order_form.html",
+        item=item,
+        folio=folio,
+        service_types=SERVICE_TYPES,
+        priorities=SERVICE_PRIORITIES,
+        conditions=EQUIPMENT_CONDITIONS,
+        form_values=request.form if request.method == "POST" else None,
     )
 
 
