@@ -74,6 +74,43 @@ def initialize_schema(db):
         );
         CREATE INDEX IF NOT EXISTS idx_user_movements_user
             ON user_movements (user_id, id DESC);
+        CREATE TABLE IF NOT EXISTS service_orders (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            folio TEXT NOT NULL UNIQUE,
+            equipment_id INTEGER REFERENCES equipment(id) ON DELETE SET NULL,
+            equipment_type TEXT NOT NULL,
+            brand TEXT NOT NULL,
+            model TEXT NOT NULL,
+            serial_number TEXT NOT NULL,
+            area_name TEXT NOT NULL,
+            assigned_to TEXT NOT NULL DEFAULT '',
+            equipment_status TEXT NOT NULL,
+            equipment_name TEXT NOT NULL,
+            start_date TEXT NOT NULL,
+            end_date TEXT NOT NULL,
+            duration_days INTEGER NOT NULL,
+            priority TEXT NOT NULL CHECK (priority IN ('Alta', 'Media', 'Baja')),
+            service_types TEXT NOT NULL,
+            reported_failure TEXT NOT NULL,
+            diagnosis TEXT NOT NULL,
+            equipment_condition TEXT NOT NULL
+                CHECK (equipment_condition IN ('Operativo', 'Con limitaciones', 'Fuera de servicio')),
+            recommendations TEXT NOT NULL DEFAULT '',
+            technician_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+            technician_name TEXT NOT NULL,
+            received_by TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_service_orders_equipment
+            ON service_orders (equipment_id, id DESC);
+        CREATE TABLE IF NOT EXISTS service_order_materials (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            service_order_id INTEGER NOT NULL REFERENCES service_orders(id) ON DELETE CASCADE,
+            quantity INTEGER NOT NULL CHECK (quantity > 0),
+            description TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_service_order_materials_order
+            ON service_order_materials (service_order_id);
         """
     )
 
@@ -209,6 +246,23 @@ def list_equipment(db, active_only=False):
     return db.execute(query + " ORDER BY e.name", parameters).fetchall()
 
 
+def list_equipment_for_maintenance(db):
+    return db.execute(
+        """
+        SELECT e.*, a.name AS area_name
+        FROM equipment e
+        JOIN areas a ON a.id = e.area_id
+        ORDER BY
+            CASE e.status
+                WHEN 'Activo' THEN 0
+                WHEN 'En reparación' THEN 1
+                ELSE 2
+            END,
+            e.name
+        """
+    ).fetchall()
+
+
 def insert_equipment(db, values):
     cursor = db.execute(
         """
@@ -257,6 +311,64 @@ def update_equipment_standard(db, values):
 
 def delete_equipment(db, equipment_id):
     db.execute("DELETE FROM equipment WHERE id = ?", (equipment_id,))
+
+
+# Mantenimiento
+def next_service_order_folio(db, date_prefix):
+    prefix = f"OS-{date_prefix}-"
+    row = db.execute(
+        """
+        SELECT COALESCE(MAX(CAST(SUBSTR(folio, ?) AS INTEGER)), 0) + 1
+        FROM service_orders
+        WHERE folio LIKE ?
+        """,
+        (len(prefix) + 1, prefix + "%"),
+    ).fetchone()
+    return f"{prefix}{row[0]:04d}"
+
+
+def insert_service_order(db, values):
+    cursor = db.execute(
+        """
+        INSERT INTO service_orders
+            (folio, equipment_id, equipment_type, brand, model, serial_number,
+             area_name, assigned_to, equipment_status, equipment_name,
+             start_date, end_date, duration_days, priority, service_types,
+             reported_failure, diagnosis, equipment_condition, recommendations,
+             technician_user_id, technician_name, received_by, created_at)
+        VALUES
+            (:folio, :equipment_id, :equipment_type, :brand, :model, :serial_number,
+             :area_name, :assigned_to, :equipment_status, :equipment_name,
+             :start_date, :end_date, :duration_days, :priority, :service_types,
+             :reported_failure, :diagnosis, :equipment_condition, :recommendations,
+             :technician_user_id, :technician_name, :received_by, :created_at)
+        """,
+        values,
+    )
+    return cursor.lastrowid
+
+
+def insert_service_order_material(db, service_order_id, quantity, description):
+    db.execute(
+        """
+        INSERT INTO service_order_materials
+            (service_order_id, quantity, description)
+        VALUES (?, ?, ?)
+        """,
+        (service_order_id, quantity, description),
+    )
+
+
+def list_service_orders(db):
+    return db.execute(
+        """
+        SELECT o.*, COUNT(m.id) AS material_count
+        FROM service_orders o
+        LEFT JOIN service_order_materials m ON m.service_order_id = o.id
+        GROUP BY o.id
+        ORDER BY o.id DESC
+        """
+    ).fetchall()
 
 
 def get_catalog_name(db, table, record_id):
