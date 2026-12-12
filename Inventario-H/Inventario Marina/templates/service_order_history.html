@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block title %}Historial de orden · Inventario Marina{% endblock %}
+{% block content %}
+<div class="page-heading">
+  <div><a class="back-link" href="{{ url_for('maintenance') }}">← Volver a mantenimiento</a><div class="eyebrow mt-4">Bitácora</div><h1 class="h2 mb-1">Historial de servicio</h1><p class="text-secondary mb-0">{{ order.folio }} · {{ order.equipment_name }}</p></div>
+</div>
+<div class="table-card">
+  {% if movements %}
+  <div class="table-responsive">
+    <table class="table align-middle mb-0">
+      <thead><tr><th>Fecha</th><th>Usuario</th><th>Acción</th><th>Detalle</th></tr></thead>
+      <tbody>
+      {% for movement in movements %}
+      <tr><td>{{ movement.created_at }}</td><td>{{ movement.username }}</td><td>{{ movement.action }}</td><td>{{ movement.details }}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <div class="empty-state"><p class="text-secondary mb-0">No hay movimientos registrados para esta orden.</p></div>
+  {% endif %}
+</div>
+{% endblock %}
