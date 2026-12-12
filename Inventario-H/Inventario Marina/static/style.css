@@ -1,27 +1,27 @@
 /* Colores centrales para mantener una paleta azul cielo consistente. */
 :root {
-  --sky: #46a8d7;
-  --sky-dark: #237da9;
-  --sky-pale: #eaf7fc;
+  --sky: #042535;
+  --sky-dark: #073146;
+  --sky-pale: #8a9194;
   --ink: #19364a;
-  --muted: #6b8190;
-  --line: #e1edf2;
+  --muted: #03253b;
+  --line: #032e41;
 }
 
 /* Fondo y tipografía base compartidos por todas las vistas. */
 body {
   min-height: 100vh;
-  background: #f5fafc;
+  background: #f1f2f3;
   color: var(--ink);
 }
 
 /* Navegación, botones y foco de formularios con los tonos de la aplicación. */
-.app-navbar { background: linear-gradient(110deg, #267fae, #43abd4); }
+.app-navbar { background: linear-gradient(110deg, #014164, #013c53); }
 .app-navbar .navbar-brand { letter-spacing: -.02em; }
-.app-navbar .nav-link, .app-navbar .navbar-text { color: rgba(255,255,255,.9); }
+.app-navbar .nav-link, .app-navbar .navbar-text { color: rgba(246, 246, 246, 0.9); }
 .app-navbar .nav-link:hover { color: white; }
 .btn-primary { --bs-btn-bg: var(--sky-dark); --bs-btn-border-color: var(--sky-dark); --bs-btn-hover-bg: #176889; --bs-btn-hover-border-color: #176889; }
-.btn-outline-primary { --bs-btn-color: var(--sky-dark); --bs-btn-border-color: #9dcfe4; --bs-btn-hover-bg: var(--sky-dark); --bs-btn-hover-border-color: var(--sky-dark); }
+.btn-outline-primary { --bs-btn-color: var(--sky-dark); --bs-btn-border-color: #004f70; --bs-btn-hover-bg: var(--sky-dark); --bs-btn-hover-border-color: var(--sky-dark); }
 .form-control:focus, .form-select:focus { border-color: #82c8e3; box-shadow: 0 0 0 .2rem rgba(70,168,215,.18); }
 
 /* Tarjetas y tablas para separar visualmente cada módulo. */
@@ -50,6 +50,14 @@ body {
 .form-section h2 { color: var(--sky-dark); margin-bottom: 1.1rem; }
 .form-label { color: #36576c; font-size: .9rem; font-weight: 600; }
 .back-link { color: var(--sky-dark); text-decoration: none; }
+.service-order-page { max-width: 1050px; }
+.service-options { display: grid; gap: .65rem; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); }
+.service-options .form-check { background: #f8fbfc; border: 1px solid #dbe8ee; border-radius: .65rem; margin: 0; padding: .75rem .75rem .75rem 2rem; }
+.material-table th, .material-table td { padding: .65rem; }
+.priority-badge { border-radius: 2rem; font-size: .77rem; font-weight: 700; padding: .35rem .65rem; white-space: nowrap; }
+.priority-alta { background: #fff0ef; color: #b7463c; }
+.priority-media { background: #fff5df; color: #94600b; }
+.priority-baja { background: #edf8f1; color: #267c4a; }
 
 /* En pantallas pequeñas, se apilan las acciones y se compactan las tablas. */
 .qr-card { align-items: center; display: flex; flex-wrap: wrap; gap: 2rem; justify-content: center; padding: clamp(1.25rem, 5vw, 3rem); }
