@@ -51,6 +51,7 @@
         <td><a class="btn btn-sm btn-outline-primary" href="{{ url_for('equipment_qr', equipment_id=item.id) }}">Ver QR</a></td>
         {% if g.user.role != 'viewer' %}
         <td class="text-nowrap">
+          <a class="btn btn-sm btn-outline-success" href="{{ url_for('service_order_create', equipment_id=item.id) }}">Dar mantenimiento</a>
           <a class="btn btn-sm btn-outline-primary" href="{{ url_for('equipment_edit', equipment_id=item.id) }}">Editar</a>
           <a class="btn btn-sm btn-outline-primary" href="{{ url_for('equipment_history', equipment_id=item.id) }}">Historial</a>
           {% if g.user.role == 'admin' %}
