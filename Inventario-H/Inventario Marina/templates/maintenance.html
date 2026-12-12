@@ -2,63 +2,48 @@
 {% block title %}Mantenimiento · Inventario Marina{% endblock %}
 {% block content %}
 <div class="page-heading">
-  <div><div class="eyebrow">Soporte técnico</div><h1 class="h2 mb-1">Mantenimiento</h1><p class="text-secondary mb-0">Selecciona un equipo activo, en reparación o de baja para generar una orden de servicio.</p></div>
-</div>
-
-<div class="table-card mb-4">
-  {% if equipment %}
-  <div class="table-responsive">
-    <table class="table align-middle mb-0">
-      <thead><tr><th>Equipo</th><th>Tipo / marca / modelo</th><th>Número de serie</th><th>Área</th><th>Persona asignada</th><th>Estatus</th><th>Acción</th></tr></thead>
-      <tbody>
-      {% for item in equipment %}
-      <tr>
-        <td class="fw-semibold">{{ item.name }}</td>
-        <td>{{ item.equipment_type }} · {{ item.brand }}<small class="d-block text-secondary">{{ item.model }}</small></td>
-        <td>{{ item.serial_number }}</td>
-        <td>{{ item.area_name }}</td>
-        <td>{{ item.assigned_to or '—' }}</td>
-        <td><span class="status-badge status-{{ item.status|lower|replace(' ', '-') }}">{{ item.status }}</span></td>
-        <td>
-          {% if g.user.role in ['admin', 'standard'] %}
-          <a class="btn btn-sm btn-primary" href="{{ url_for('service_order_create', equipment_id=item.id) }}">Dar mantenimiento</a>
-          {% else %}<span class="text-secondary small">Solo consulta</span>{% endif %}
-        </td>
-      </tr>
-      {% endfor %}
-      </tbody>
-    </table>
-  </div>
-  {% else %}
-  <div class="empty-state"><div class="empty-icon">✓</div><h2 class="h5">No hay equipos registrados</h2><p class="text-secondary mb-0">Agrega equipos en el inventario para crear órdenes de mantenimiento.</p></div>
-  {% endif %}
+  <div><div class="eyebrow">Soporte técnico</div><h1 class="h2 mb-1">Mantenimiento</h1><p class="text-secondary mb-0">Consulta y administra las órdenes de servicio del inventario.</p></div>
 </div>
 
 <section aria-labelledby="orders-heading">
-  <div class="d-flex justify-content-between align-items-end mb-3"><div><div class="eyebrow">Historial</div><h2 class="h4 mb-0" id="orders-heading">Órdenes de servicio</h2></div><span class="badge text-bg-light">{{ orders|length }} registro(s)</span></div>
+  <div class="d-flex justify-content-between align-items-end mb-3"><div><div class="eyebrow">Seguimiento</div><h2 class="h4 mb-0" id="orders-heading">Órdenes de servicio</h2></div><span class="badge text-bg-light">{{ orders|length }} registro(s)</span></div>
   <div class="table-card">
     {% if orders %}
     <div class="table-responsive">
       <table class="table align-middle mb-0">
-        <thead><tr><th>Folio</th><th>Equipo / serie</th><th>Fechas</th><th>Prioridad</th><th>Tipo de servicio</th><th>Estado</th><th>Técnico</th><th>Materiales</th></tr></thead>
+        <thead><tr><th>Folio</th><th>Equipo / serie</th><th>Fechas</th><th>Prioridad</th><th>Tipo de servicio</th><th>Estado</th><th>Técnico</th><th>Materiales</th><th>Acciones</th></tr></thead>
         <tbody>
         {% for order in orders %}
-        <tr>
+        <tr class="{% if order.status == 'Archivada' %}order-archived{% endif %}">
           <td class="fw-semibold">{{ order.folio }}</td>
           <td>{{ order.equipment_name }}<small class="d-block text-secondary">{{ order.serial_number }}</small></td>
           <td>{{ order.start_date }}<small class="d-block text-secondary">a {{ order.end_date }} · {{ order.duration_days }} día(s)</small></td>
           <td><span class="priority-badge priority-{{ order.priority|lower }}">{{ order.priority }}</span></td>
           <td class="small">{{ order.service_types|replace('\n', ', ') }}</td>
-          <td>{{ order.equipment_condition }}</td>
+          <td><span class="order-status order-status-{{ order.status|lower }}">{{ order.status }}</span></td>
           <td>{{ order.technician_name }}</td>
           <td>{{ order.material_count }}</td>
+          <td class="text-nowrap">
+            {% if g.user.role in ['admin', 'standard'] %}
+            <a class="btn btn-sm btn-outline-primary" href="{{ url_for('service_order_edit', service_order_id=order.id) }}">Editar</a>
+            <form class="d-inline" method="post" action="{{ url_for('service_order_archive', service_order_id=order.id) }}" onsubmit="return confirm('¿Archivar esta orden de servicio?');">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="btn btn-sm btn-outline-danger" type="submit">Archivar</button>
+            </form>
+            {% endif %}
+            <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('service_order_history', service_order_id=order.id) }}">Historial</a>
+            {% if g.user.role == 'admin' %}
+            <form class="d-inline" method="post" action="{{ url_for('service_order_delete', service_order_id=order.id) }}" onsubmit="return confirm('¿Eliminar físicamente esta orden y sus materiales? Esta acción no se puede deshacer.');">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="btn btn-sm btn-outline-danger" type="submit">Eliminar</button>
+            </form>
+            {% endif %}
+          </td>
         </tr>
         {% endfor %}
         </tbody>
       </table>
     </div>
     {% else %}
-    <div class="empty-state"><p class="text-secondary mb-0">Todavía no se han registrado órdenes de servicio.</p></div>
+    <div class="empty-state"><p class="text-secondary mb-0">Todavía no se han registrado órdenes de servicio. Para crear una, usa “Dar mantenimiento” desde el módulo de Equipos.</p></div>
     {% endif %}
   </div>
 </section>
