@@ -11,7 +11,10 @@
   {# Menú compartido: las opciones visibles dependen del rol del usuario. #}
   <nav class="navbar navbar-expand-lg navbar-dark app-navbar">
     <div class="container">
-      <a class="navbar-brand fw-bold" href="{{ url_for('index') }}">Inventario TI</a>
+      <a class="navbar-brand fw-bold d-inline-flex align-items-center gap-2" href="{{ url_for('index') }}">
+        <img class="brand-logo" src="{{ url_for('static', filename='logohjm.png') }}" alt="">
+        <span>Inventario TI Hospital Joya Marina</span>
+      </a>
       {% if g.user %}
       <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#mainNav" aria-label="Abrir menú">
         <span class="navbar-toggler-icon"></span>
