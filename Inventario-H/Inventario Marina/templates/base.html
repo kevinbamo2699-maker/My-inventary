@@ -11,7 +11,7 @@
   {# Menú compartido: las opciones visibles dependen del rol del usuario. #}
   <nav class="navbar navbar-expand-lg navbar-dark app-navbar">
     <div class="container">
-      <a class="navbar-brand fw-bold" href="{{ url_for('index') }}">Inventario Marina</a>
+      <a class="navbar-brand fw-bold" href="{{ url_for('index') }}">Inventario TI</a>
       {% if g.user %}
       <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#mainNav" aria-label="Abrir menú">
         <span class="navbar-toggler-icon"></span>
@@ -19,6 +19,7 @@
       <div class="collapse navbar-collapse" id="mainNav">
         <div class="navbar-nav me-auto">
           <a class="nav-link" href="{{ url_for('index') }}">Equipos</a>
+          <a class="nav-link" href="{{ url_for('maintenance') }}">Mantenimiento</a>
           {% if g.user.role in ['admin', 'standard'] %}
           <a class="nav-link" href="{{ url_for('movement_history') }}">Historial</a>
           <a class="nav-link" href="{{ url_for('users') }}">Usuarios</a>
