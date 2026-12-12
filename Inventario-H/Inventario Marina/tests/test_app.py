@@ -3,6 +3,7 @@ import sqlite3
 import tempfile
 import unittest
 import uuid
+from datetime import date
 from io import BytesIO
 from pathlib import Path
 
@@ -554,6 +555,128 @@ class InventoryFlowTests(unittest.TestCase):
             ).fetchone()
         self.assertIsNone(deleted_movement["equipment_id"])
         self.assertEqual(deleted_movement["username"], "admin")
+
+    def test_maintenance_orders_include_inactive_equipment_and_persist_details(self):
+        self.client.get("/setup")
+        self.post(
+            "/setup",
+            {
+                "username": "admin",
+                "email": "admin@example.com",
+                "password": "secure-password-1",
+            },
+        )
+        self.assertEqual(self.login("admin", "secure-password-1").status_code, 302)
+        self.post("/areas", {"name": "Operaciones"})
+        self.post("/proveedores", {"name": "Proveedor Uno"})
+
+        equipment_data = {
+            "model": "Modelo M",
+            "equipment_type": "Laptop",
+            "brand": "Marca M",
+            "ram": "16 GB",
+            "disk_space": "512 GB",
+            "storage_type": "SSD",
+            "processor": "Procesador M",
+            "generation": "13",
+            "operating_system": "Windows 11",
+            "serial_number": "SER-MANT-1",
+            "name": "Laptop mantenimiento",
+            "area_id": "1",
+            "warranty_expiration": "2027-12-01",
+            "invoice_number": "FAC-MANT-1",
+            "provider_id": "1",
+            "assigned_to": "Ana",
+            "status": "Activo",
+            "purchase_order_file": (BytesIO(b"%PDF-1.4 order"), "orden-mantenimiento.pdf"),
+        }
+        self.assertEqual(self.post("/equipos/nuevo", equipment_data).status_code, 302)
+        self.assertEqual(
+            self.post(
+                "/equipos/1/editar",
+                {
+                    "model": "Modelo M",
+                    "equipment_type": "Laptop",
+                    "brand": "Marca M",
+                    "ram": "16 GB",
+                    "disk_space": "512 GB",
+                    "storage_type": "SSD",
+                    "processor": "Procesador M",
+                    "generation": "13",
+                    "operating_system": "Windows 11",
+                    "serial_number": "SER-MANT-1",
+                    "invoice_number": "FAC-MANT-1",
+                    "warranty_expiration": "2027-12-01",
+                    "provider_id": "1",
+                    "name": "Laptop mantenimiento",
+                    "area_id": "1",
+                    "assigned_to": "Ana",
+                    "status": "Baja",
+                },
+            ).status_code,
+            302,
+        )
+
+        maintenance_page = self.client.get("/mantenimiento")
+        self.assertEqual(maintenance_page.status_code, 200)
+        self.assertIn(b"Laptop mantenimiento", maintenance_page.data)
+        self.assertIn(b"Dar mantenimiento", maintenance_page.data)
+        self.assertIn(b"Baja", maintenance_page.data)
+
+        order_page = self.client.get("/mantenimiento/equipos/1/orden")
+        self.assertEqual(order_page.status_code, 200)
+        self.assertIn(b'value="Laptop"', order_page.data)
+        self.assertIn(b'value="SER-MANT-1"', order_page.data)
+        self.assertIn(b'value="admin"', order_page.data)
+        self.assertIn(b'name="material_quantity"', order_page.data)
+
+        response = self.post(
+            "/mantenimiento/equipos/1/orden",
+            {
+                "start_date": "2026-12-10",
+                "end_date": "2026-12-12",
+                "priority": "Alta",
+                "service_types": [
+                    "Mantenimiento correctivo",
+                    "Diagnóstico",
+                ],
+                "reported_failure": "No enciende",
+                "diagnosis": "Fuente dañada",
+                "equipment_condition": "Fuera de servicio",
+                "recommendations": "Reemplazar fuente",
+                "material_quantity": ["1", "2"],
+                "material_description": ["Fuente de poder", "Tornillos"],
+                "received_by": "Laura",
+            },
+        )
+        self.assertEqual(response.status_code, 302, response.data.decode())
+        with inventory.app.app_context():
+            order = inventory.get_db().execute(
+                "SELECT * FROM service_orders WHERE equipment_id=1"
+            ).fetchone()
+            materials = inventory.get_db().execute(
+                "SELECT quantity, description FROM service_order_materials "
+                "WHERE service_order_id=? ORDER BY id",
+                (order["id"],),
+            ).fetchall()
+        self.assertEqual(
+            order["folio"],
+            f"OS-{date.today().isoformat().replace('-', '')}-0001",
+        )
+        self.assertEqual(order["duration_days"], 2)
+        self.assertEqual(order["technician_name"], "admin")
+        self.assertEqual(order["equipment_status"], "Baja")
+        self.assertEqual(order["received_by"], "Laura")
+        self.assertEqual(
+            [tuple(material) for material in materials],
+            [(1, "Fuente de poder"), (2, "Tornillos")],
+        )
+        updated_page = self.client.get("/mantenimiento")
+        self.assertIn(
+            f"OS-{date.today().isoformat().replace('-', '')}-0001".encode(),
+            updated_page.data,
+        )
+        self.assertIn(b"Fuera de servicio", updated_page.data)
 
 
 if __name__ == "__main__":
