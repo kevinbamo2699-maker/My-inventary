@@ -465,6 +465,44 @@ def read_service_order_form(item):
     }
 
 
+def record_service_order_movement(db, order, action, details):
+    """Registra quién realizó una acción sobre una orden de servicio."""
+    queries.insert_service_order_movement(
+        db,
+        order["id"],
+        order["folio"],
+        g.user["username"],
+        action,
+        details,
+        datetime.now().astimezone().isoformat(timespec="seconds"),
+    )
+
+
+def describe_service_order_changes(order, values, materials):
+    changes = []
+    field_labels = (
+        ("start_date", "Fecha de inicio"),
+        ("end_date", "Fecha de término"),
+        ("priority", "Prioridad"),
+        ("service_types", "Tipo de servicio"),
+        ("reported_failure", "Falla reportada"),
+        ("diagnosis", "Diagnóstico"),
+        ("equipment_condition", "Estado del equipo"),
+        ("recommendations", "Recomendaciones"),
+        ("received_by", "Recibido por"),
+    )
+    for field, label in field_labels:
+        if order[field] != values[field]:
+            changes.append(f"{label} actualizado")
+    current_materials = [
+        (row["quantity"], row["description"])
+        for row in queries.list_service_order_materials(get_db(), order["id"])
+    ]
+    if current_materials != materials:
+        changes.append("Refacciones y materiales actualizados")
+    return changes
+
+
 @app.route("/setup", methods=["GET", "POST"])
 def setup():
     """Permite crear el primer administrador; después la ruta deja de estar disponible."""
@@ -544,11 +582,10 @@ def index():
 @app.get("/mantenimiento")
 @login_required
 def maintenance():
-    """Muestra los equipos disponibles para mantenimiento y las órdenes generadas."""
+    """Muestra las órdenes de servicio activas, hechas y archivadas."""
     db = get_db()
     return render_template(
         "maintenance.html",
-        equipment=queries.list_equipment_for_maintenance(db),
         orders=queries.list_service_orders(db),
     )
 
@@ -568,12 +605,18 @@ def service_order_create(equipment_id):
             values = read_service_order_form(item)
             values["folio"] = folio
             values["created_at"] = datetime.now().astimezone().isoformat(timespec="seconds")
+            values["created_by"] = g.user["username"]
+            values["status"] = "Activa"
             materials = values.pop("materials")
             order_id = queries.insert_service_order(db, values)
             for quantity, description in materials:
                 queries.insert_service_order_material(
                     db, order_id, quantity, description
                 )
+            order = queries.get_service_order(db, order_id)
+            record_service_order_movement(
+                db, order, "Creación", "Orden de servicio creada."
+            )
             db.commit()
             flash(f"Orden de servicio {folio} creada correctamente.", "success")
             return redirect(url_for("maintenance"))
@@ -592,7 +635,139 @@ def service_order_create(equipment_id):
         service_types=SERVICE_TYPES,
         priorities=SERVICE_PRIORITIES,
         conditions=EQUIPMENT_CONDITIONS,
+        order=None,
+        materials=[],
         form_values=request.form if request.method == "POST" else None,
+    )
+
+
+@app.route("/mantenimiento/ordenes/<int:service_order_id>/editar", methods=["GET", "POST"])
+@roles_required("admin", "standard")
+def service_order_edit(service_order_id):
+    """Edita los datos de servicio y permite actualizar el estado de la orden."""
+    db = get_db()
+    order = queries.get_service_order(db, service_order_id)
+    if order is None:
+        abort(404)
+    equipment_snapshot = dict(order)
+    equipment_snapshot["id"] = order["equipment_id"]
+    equipment_snapshot["status"] = order["equipment_status"]
+    equipment_snapshot["name"] = order["equipment_name"]
+
+    if request.method == "POST":
+        status_action = request.form.get("status_action")
+        if status_action:
+            status_by_action = {
+                "done": ("Hecha", "Mantenimiento terminado."),
+                "pending": ("Activa", "Orden marcada como activa/pendiente."),
+                "cancel": ("Archivada", "Orden cancelada y archivada."),
+            }
+            if status_action not in status_by_action:
+                abort(400)
+            new_status, details = status_by_action[status_action]
+            old_status = order["status"]
+            queries.set_service_order_status(db, service_order_id, new_status)
+            if old_status != new_status:
+                record_service_order_movement(
+                    db,
+                    order,
+                    "Cambio de estado",
+                    f"Estatus: {old_status} → {new_status}. {details}",
+                )
+            db.commit()
+            flash(f"Estatus de {order['folio']}: {new_status}.", "success")
+            return redirect(url_for("service_order_edit", service_order_id=service_order_id))
+
+        try:
+            values = read_service_order_form(equipment_snapshot)
+            materials = values.pop("materials")
+            values["technician_user_id"] = order["technician_user_id"]
+            values["technician_name"] = order["technician_name"]
+            changes = describe_service_order_changes(order, values, materials)
+            if changes:
+                queries.update_service_order(db, service_order_id, values)
+                queries.replace_service_order_materials(db, service_order_id, materials)
+                record_service_order_movement(
+                    db, order, "Edición", "; ".join(changes)
+                )
+            db.commit()
+            flash(f"Orden de servicio {order['folio']} actualizada.", "success")
+            return redirect(url_for("maintenance"))
+        except (ValueError, sqlite3.IntegrityError) as error:
+            flash(
+                str(error)
+                if isinstance(error, ValueError)
+                else "No fue posible actualizar la orden de servicio.",
+                "danger",
+            )
+
+    return render_template(
+        "service_order_form.html",
+        item=equipment_snapshot,
+        order=order,
+        folio=order["folio"],
+        service_types=SERVICE_TYPES,
+        priorities=SERVICE_PRIORITIES,
+        conditions=EQUIPMENT_CONDITIONS,
+        materials=queries.list_service_order_materials(db, service_order_id),
+        form_values=request.form if request.method == "POST" else None,
+    )
+
+
+@app.post("/mantenimiento/ordenes/<int:service_order_id>/archivar")
+@roles_required("admin", "standard")
+def service_order_archive(service_order_id):
+    """Archiva una orden sin eliminarla de la base de datos."""
+    db = get_db()
+    order = queries.get_service_order(db, service_order_id)
+    if order is None:
+        abort(404)
+    if order["status"] != "Archivada":
+        queries.set_service_order_status(db, service_order_id, "Archivada")
+        record_service_order_movement(
+            db,
+            order,
+            "Archivado",
+            f"Estatus: {order['status']} → Archivada.",
+        )
+        db.commit()
+        flash(f"Orden {order['folio']} archivada.", "success")
+    else:
+        flash(f"La orden {order['folio']} ya está archivada.", "info")
+    return redirect(url_for("maintenance"))
+
+
+@app.post("/mantenimiento/ordenes/<int:service_order_id>/eliminar")
+@roles_required("admin")
+def service_order_delete(service_order_id):
+    """Registra la eliminación y luego borra físicamente la orden y sus materiales."""
+    db = get_db()
+    order = queries.get_service_order(db, service_order_id)
+    if order is None:
+        abort(404)
+    record_service_order_movement(
+        db,
+        order,
+        "Eliminación",
+        "Orden de servicio eliminada físicamente de la base de datos.",
+    )
+    queries.delete_service_order(db, service_order_id)
+    db.commit()
+    flash(f"Orden {order['folio']} eliminada.", "success")
+    return redirect(url_for("maintenance"))
+
+
+@app.get("/mantenimiento/ordenes/<int:service_order_id>/historial")
+@login_required
+def service_order_history(service_order_id):
+    """Muestra quién creó, editó, cambió el estado o eliminó la orden."""
+    db = get_db()
+    order = queries.get_service_order(db, service_order_id)
+    if order is None:
+        abort(404)
+    movements = queries.list_service_order_movements(db, service_order_id)
+    return render_template(
+        "service_order_history.html", order=order, movements=movements
     )
 
 
