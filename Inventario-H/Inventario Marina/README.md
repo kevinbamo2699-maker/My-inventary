@@ -42,6 +42,7 @@ Abre `http://127.0.0.1:5000`. La primera vez, la página de configuración permi
 - Los cambios de perfiles registran quién los hizo. El administrador puede eliminarlos; los usuarios estándar solo pueden darlos de baja.
 - El historial de equipos agrupa movimientos por número de serie y muestra el total de movimientos de cada serie.
 - El módulo **Administración** reúne las opciones de áreas y proveedores.
+- El módulo **Mantenimiento** muestra órdenes de servicio; desde Equipos se inicia una orden. Las órdenes pueden editarse, archivarse o eliminarse físicamente (solo administración), y su historial registra quién las creó o modificó. Los estados disponibles son **Activa**, **Hecha** y **Archivada**.
 - Las altas, modificaciones, bajas y eliminaciones registran fecha, usuario y detalle en el historial. Las eliminaciones conservan una referencia del equipo.
 - El historial empieza a registrar movimientos desde esta actualización; los cambios anteriores no se pueden reconstruir.
 - Los datos se guardan en `inventario.db`; las órdenes de compra en PDF se guardan en `uploads/`.
