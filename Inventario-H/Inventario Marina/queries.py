@@ -99,10 +99,23 @@ def initialize_schema(db):
             technician_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
             technician_name TEXT NOT NULL,
             received_by TEXT NOT NULL,
-            created_at TEXT NOT NULL
+            created_at TEXT NOT NULL,
+            created_by TEXT NOT NULL DEFAULT 'Desconocido',
+            status TEXT NOT NULL DEFAULT 'Activa'
         );
         CREATE INDEX IF NOT EXISTS idx_service_orders_equipment
             ON service_orders (equipment_id, id DESC);
+        CREATE TABLE IF NOT EXISTS service_order_movements (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            service_order_id INTEGER REFERENCES service_orders(id) ON DELETE SET NULL,
+            folio TEXT NOT NULL,
+            username TEXT NOT NULL,
+            action TEXT NOT NULL,
+            details TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_service_order_movements_order
+            ON service_order_movements (service_order_id, id DESC);
         CREATE TABLE IF NOT EXISTS service_order_materials (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             service_order_id INTEGER NOT NULL REFERENCES service_orders(id) ON DELETE CASCADE,
@@ -146,6 +159,18 @@ def initialize_schema(db):
     for column, definition in new_columns.items():
         if column not in existing_columns:
             db.execute(f"ALTER TABLE equipment ADD COLUMN {column} {definition}")
+
+    existing_order_columns = {
+        row[1] for row in db.execute("PRAGMA table_info(service_orders)").fetchall()
+    }
+    if "created_by" not in existing_order_columns:
+        db.execute(
+            "ALTER TABLE service_orders ADD COLUMN created_by TEXT NOT NULL DEFAULT 'Desconocido'"
+        )
+    if "status" not in existing_order_columns:
+        db.execute(
+            "ALTER TABLE service_orders ADD COLUMN status TEXT NOT NULL DEFAULT 'Activa'"
+        )
 
 
 # Usuarios
@@ -246,23 +271,6 @@ def list_equipment(db, active_only=False):
     return db.execute(query + " ORDER BY e.name", parameters).fetchall()
 
 
-def list_equipment_for_maintenance(db):
-    return db.execute(
-        """
-        SELECT e.*, a.name AS area_name
-        FROM equipment e
-        JOIN areas a ON a.id = e.area_id
-        ORDER BY
-            CASE e.status
-                WHEN 'Activo' THEN 0
-                WHEN 'En reparación' THEN 1
-                ELSE 2
-            END,
-            e.name
-        """
-    ).fetchall()
-
-
 def insert_equipment(db, values):
     cursor = db.execute(
         """
@@ -335,13 +343,15 @@ def insert_service_order(db, values):
              area_name, assigned_to, equipment_status, equipment_name,
              start_date, end_date, duration_days, priority, service_types,
              reported_failure, diagnosis, equipment_condition, recommendations,
-             technician_user_id, technician_name, received_by, created_at)
+             technician_user_id, technician_name, received_by, created_at,
+             created_by, status)
         VALUES
             (:folio, :equipment_id, :equipment_type, :brand, :model, :serial_number,
              :area_name, :assigned_to, :equipment_status, :equipment_name,
              :start_date, :end_date, :duration_days, :priority, :service_types,
              :reported_failure, :diagnosis, :equipment_condition, :recommendations,
-             :technician_user_id, :technician_name, :received_by, :created_at)
+             :technician_user_id, :technician_name, :received_by, :created_at,
+             :created_by, :status)
         """,
         values,
     )
@@ -366,8 +376,90 @@ def list_service_orders(db):
         FROM service_orders o
         LEFT JOIN service_order_materials m ON m.service_order_id = o.id
         GROUP BY o.id
-        ORDER BY o.id DESC
+        ORDER BY
+            CASE o.status
+                WHEN 'Activa' THEN 0
+                WHEN 'Hecha' THEN 1
+                ELSE 2
+            END,
+            o.id DESC
         """
+    ).fetchall()
+
+
+def get_service_order(db, service_order_id):
+    return db.execute(
+        "SELECT * FROM service_orders WHERE id = ?", (service_order_id,)
+    ).fetchone()
+
+
+def update_service_order(db, service_order_id, values):
+    db.execute(
+        """
+        UPDATE service_orders
+        SET start_date=:start_date, end_date=:end_date,
+            duration_days=:duration_days, priority=:priority,
+            service_types=:service_types, reported_failure=:reported_failure,
+            diagnosis=:diagnosis, equipment_condition=:equipment_condition,
+            recommendations=:recommendations, received_by=:received_by,
+            technician_user_id=:technician_user_id,
+            technician_name=:technician_name
+        WHERE id=:id
+        """,
+        dict(values, id=service_order_id),
+    )
+
+
+def set_service_order_status(db, service_order_id, status):
+    db.execute(
+        "UPDATE service_orders SET status = ? WHERE id = ?",
+        (status, service_order_id),
+    )
+
+
+def delete_service_order(db, service_order_id):
+    db.execute("DELETE FROM service_orders WHERE id = ?", (service_order_id,))
+
+
+def list_service_order_materials(db, service_order_id):
+    return db.execute(
+        """
+        SELECT quantity, description FROM service_order_materials
+        WHERE service_order_id = ? ORDER BY id
+        """,
+        (service_order_id,),
+    ).fetchall()
+
+
+def replace_service_order_materials(db, service_order_id, materials):
+    db.execute(
+        "DELETE FROM service_order_materials WHERE service_order_id = ?",
+        (service_order_id,),
+    )
+    for quantity, description in materials:
+        insert_service_order_material(db, service_order_id, quantity, description)
+
+
+def insert_service_order_movement(
+    db, service_order_id, folio, username, action, details, created_at
+):
+    db.execute(
+        """
+        INSERT INTO service_order_movements
+            (service_order_id, folio, username, action, details, created_at)
+        VALUES (?, ?, ?, ?, ?, ?)
+        """,
+        (service_order_id, folio, username, action, details, created_at),
+    )
+
+
+def list_service_order_movements(db, service_order_id):
+    return db.execute(
+        """
+        SELECT * FROM service_order_movements
+        WHERE service_order_id = ? ORDER BY id DESC
+        """,
+        (service_order_id,),
     ).fetchall()
 
 
