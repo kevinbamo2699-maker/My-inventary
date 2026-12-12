@@ -18,11 +18,12 @@ body {
 /* Navegación, botones y foco de formularios con los tonos de la aplicación. */
 .app-navbar { background: linear-gradient(110deg, #014164, #013c53); }
 .app-navbar .navbar-brand { letter-spacing: -.02em; }
+.brand-logo { background: white; border-radius: .55rem; height: 2rem; padding: .15rem; width: 2rem; }
 .app-navbar .nav-link, .app-navbar .navbar-text { color: rgba(246, 246, 246, 0.9); }
 .app-navbar .nav-link:hover { color: white; }
 .btn-primary { --bs-btn-bg: var(--sky-dark); --bs-btn-border-color: var(--sky-dark); --bs-btn-hover-bg: #176889; --bs-btn-hover-border-color: #176889; }
 .btn-outline-primary { --bs-btn-color: var(--sky-dark); --bs-btn-border-color: #004f70; --bs-btn-hover-bg: var(--sky-dark); --bs-btn-hover-border-color: var(--sky-dark); }
-.form-control:focus, .form-select:focus { border-color: #82c8e3; box-shadow: 0 0 0 .2rem rgba(70,168,215,.18); }
+.form-control:focus, .form-select:focus { border-color: #02597c; box-shadow: 0 0 0 .2rem rgba(70,168,215,.18); }
 
 /* Tarjetas y tablas para separar visualmente cada módulo. */
 .page-heading { display: flex; justify-content: space-between; align-items: end; gap: 1rem; margin-bottom: 1.5rem; }
@@ -58,6 +59,12 @@ body {
 .priority-alta { background: #fff0ef; color: #b7463c; }
 .priority-media { background: #fff5df; color: #94600b; }
 .priority-baja { background: #edf8f1; color: #267c4a; }
+.order-status { border-radius: 2rem; display: inline-block; font-size: .77rem; font-weight: 700; padding: .35rem .65rem; white-space: nowrap; }
+.order-status-activa { background: #fff5df; color: #94600b; }
+.order-status-hecha { background: #edf8f1; color: #267c4a; }
+.order-status-archivada { background: #fff0ef; color: #b7463c; }
+.order-archived { opacity: .7; }
+.order-archived td { color: #687782; }
 
 /* En pantallas pequeñas, se apilan las acciones y se compactan las tablas. */
 .qr-card { align-items: center; display: flex; flex-wrap: wrap; gap: 2rem; justify-content: center; padding: clamp(1.25rem, 5vw, 3rem); }
