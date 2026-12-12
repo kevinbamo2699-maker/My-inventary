@@ -1,10 +1,10 @@
 {% extends "base.html" %}
-{% block title %}Orden de servicio · Inventario Marina{% endblock %}
+{% block title %}{{ 'Editar orden' if order else 'Orden de servicio' }} · Inventario Marina{% endblock %}
 {% block content %}
 <div class="form-page service-order-page">
   <a class="back-link" href="{{ url_for('maintenance') }}">← Volver a mantenimiento</a>
   <div class="eyebrow mt-4">Mantenimiento</div>
-  <h1 class="h2 mb-1">Orden de Servicio</h1>
+  <h1 class="h2 mb-1">{{ 'Editar orden de servicio' if order else 'Orden de Servicio' }}</h1>
   <p class="text-secondary mb-4">Los datos del equipo, folio y técnico se calculan automáticamente.</p>
 
   <form class="form-card" method="post">
@@ -19,19 +19,19 @@
         <div class="col-md-6"><label class="form-label" for="serial_number">Número de serie</label><input class="form-control" id="serial_number" value="{{ item.serial_number }}" readonly></div>
         <div class="col-md-6"><label class="form-label" for="area_name">Área asignada</label><input class="form-control" id="area_name" value="{{ item.area_name }}" readonly></div>
         <div class="col-md-6"><label class="form-label" for="assigned_to">Persona asignada</label><input class="form-control" id="assigned_to" value="{{ item.assigned_to or 'Sin asignar' }}" readonly></div>
-        <div class="col-md-6"><label class="form-label" for="equipment_status">Estatus</label><input class="form-control" id="equipment_status" value="{{ item.status }}" readonly></div>
-        <div class="col-md-6"><label class="form-label" for="equipment_name">Nombre del equipo</label><input class="form-control" id="equipment_name" value="{{ item.name }}" readonly></div>
+        <div class="col-md-6"><label class="form-label" for="equipment_status">Estatus del equipo</label><input class="form-control" id="equipment_status" value="{{ item.status }}" readonly></div>
+        <div class="col-md-6"><label class="form-label" for="equipment_name">Nombre del equipo</label><input class="form-control" id="equipment_name" value="{{ item.equipment_name if order else item.name }}" readonly></div>
       </div>
     </section>
 
     <section class="form-section">
       <h2 class="h6">Datos del servicio</h2>
       <div class="row g-3">
-        <div class="col-md-6"><label class="form-label" for="folio">Folio</label><input class="form-control" id="folio" value="{{ folio }}" readonly></div>
-        <div class="col-md-6"><label class="form-label" for="priority">Prioridad *</label><select class="form-select" id="priority" name="priority" required><option value="">Selecciona prioridad</option>{% for priority in priorities %}<option {% if form_values and form_values.get('priority') == priority %}selected{% endif %}>{{ priority }}</option>{% endfor %}</select></div>
-        <div class="col-md-4"><label class="form-label" for="start_date">Fecha de inicio *</label><input class="form-control" id="start_date" name="start_date" type="date" value="{{ form_values.get('start_date') if form_values else '' }}" required></div>
-        <div class="col-md-4"><label class="form-label" for="end_date">Fecha de término *</label><input class="form-control" id="end_date" name="end_date" type="date" value="{{ form_values.get('end_date') if form_values else '' }}" required></div>
-        <div class="col-md-4"><label class="form-label" for="duration_days">Duración</label><div class="input-group"><input class="form-control" id="duration_days" value="0" readonly><span class="input-group-text">día(s)</span></div></div>
+        <div class="col-md-6"><label class="form-label" for="folio">Folio</label><input class="form-control" id="folio" value="{{ order.folio if order else folio }}" readonly></div>
+        <div class="col-md-6"><label class="form-label" for="priority">Prioridad *</label><select class="form-select" id="priority" name="priority" required><option value="">Selecciona prioridad</option>{% for priority in priorities %}<option {% if form_values and form_values.get('priority') == priority %}selected{% elif order and order.priority == priority %}selected{% endif %}>{{ priority }}</option>{% endfor %}</select></div>
+        <div class="col-md-4"><label class="form-label" for="start_date">Fecha de inicio *</label><input class="form-control" id="start_date" name="start_date" type="date" value="{{ form_values.get('start_date') if form_values else (order.start_date if order else '') }}" required></div>
+        <div class="col-md-4"><label class="form-label" for="end_date">Fecha de término *</label><input class="form-control" id="end_date" name="end_date" type="date" value="{{ form_values.get('end_date') if form_values else (order.end_date if order else '') }}" required></div>
+        <div class="col-md-4"><label class="form-label" for="duration_days">Duración</label><div class="input-group"><input class="form-control" id="duration_days" value="{{ order.duration_days if order else 0 }}" readonly><span class="input-group-text">día(s)</span></div></div>
       </div>
     </section>
 
@@ -40,7 +40,7 @@
       <div class="service-options">
         {% for service_type in service_types %}
         <div class="form-check">
-          <input class="form-check-input" type="checkbox" id="service_type_{{ loop.index }}" name="service_types" value="{{ service_type }}" {% if form_values and service_type in form_values.getlist('service_types') %}checked{% endif %}>
+          <input class="form-check-input" type="checkbox" id="service_type_{{ loop.index }}" name="service_types" value="{{ service_type }}" {% if form_values and service_type in form_values.getlist('service_types') %}checked{% elif order and service_type in order.service_types.split('\n') %}checked{% endif %}>
           <label class="form-check-label" for="service_type_{{ loop.index }}">{{ service_type }}</label>
         </div>
         {% endfor %}
@@ -50,8 +50,8 @@
     <section class="form-section">
       <h2 class="h6">Diagnóstico del servicio</h2>
       <div class="row g-3">
-        <div class="col-md-6"><label class="form-label" for="reported_failure">Falla reportada *</label><textarea class="form-control" id="reported_failure" name="reported_failure" rows="5" required>{{ form_values.get('reported_failure') if form_values else '' }}</textarea></div>
-        <div class="col-md-6"><label class="form-label" for="diagnosis">Diagnóstico *</label><textarea class="form-control" id="diagnosis" name="diagnosis" rows="5" required>{{ form_values.get('diagnosis') if form_values else '' }}</textarea></div>
+        <div class="col-md-6"><label class="form-label" for="reported_failure">Falla reportada *</label><textarea class="form-control" id="reported_failure" name="reported_failure" rows="5" required>{{ form_values.get('reported_failure') if form_values else (order.reported_failure if order else '') }}</textarea></div>
+        <div class="col-md-6"><label class="form-label" for="diagnosis">Diagnóstico *</label><textarea class="form-control" id="diagnosis" name="diagnosis" rows="5" required>{{ form_values.get('diagnosis') if form_values else (order.diagnosis if order else '') }}</textarea></div>
       </div>
     </section>
 
@@ -60,13 +60,13 @@
       <div class="service-options">
         {% for condition in conditions %}
         <div class="form-check">
-          <input class="form-check-input condition-option" type="checkbox" id="condition_{{ loop.index }}" name="equipment_condition" value="{{ condition }}" {% if form_values and form_values.get('equipment_condition') == condition %}checked{% endif %}>
+          <input class="form-check-input condition-option" type="checkbox" id="condition_{{ loop.index }}" name="equipment_condition" value="{{ condition }}" {% if form_values and form_values.get('equipment_condition') == condition %}checked{% elif order and order.equipment_condition == condition %}checked{% endif %}>
           <label class="form-check-label" for="condition_{{ loop.index }}">{{ condition }}</label>
         </div>
         {% endfor %}
       </div>
       <label class="form-label mt-3" for="recommendations">Recomendaciones y pendientes</label>
-      <textarea class="form-control" id="recommendations" name="recommendations" rows="4">{{ form_values.get('recommendations') if form_values else '' }}</textarea>
+      <textarea class="form-control" id="recommendations" name="recommendations" rows="4">{{ form_values.get('recommendations') if form_values else (order.recommendations if order else '') }}</textarea>
     </section>
 
     <section class="form-section">
@@ -81,6 +81,10 @@
               {% for quantity in submitted_quantities %}
               <tr><td><input class="form-control" name="material_quantity" type="number" min="1" value="{{ quantity }}"></td><td><input class="form-control" name="material_description" value="{{ submitted_descriptions[loop.index0] }}"></td><td><button class="btn btn-sm btn-outline-danger remove-material" type="button" aria-label="Eliminar fila">×</button></td></tr>
               {% endfor %}
+            {% elif materials %}
+              {% for material in materials %}
+              <tr><td><input class="form-control" name="material_quantity" type="number" min="1" value="{{ material.quantity }}"></td><td><input class="form-control" name="material_description" value="{{ material.description }}"></td><td><button class="btn btn-sm btn-outline-danger remove-material" type="button" aria-label="Eliminar fila">×</button></td></tr>
+              {% endfor %}
             {% else %}
               <tr><td><input class="form-control" name="material_quantity" type="number" min="1"></td><td><input class="form-control" name="material_description"></td><td><button class="btn btn-sm btn-outline-danger remove-material" type="button" aria-label="Eliminar fila">×</button></td></tr>
             {% endif %}
@@ -93,13 +97,24 @@
     <section class="form-section">
       <h2 class="h6">Entrega del equipo</h2>
       <div class="row g-3">
-        <div class="col-md-6"><label class="form-label" for="technician_name">Técnico de soporte</label><input class="form-control" id="technician_name" value="{{ g.user.username }}" readonly></div>
-        <div class="col-md-6"><label class="form-label" for="received_by">Nombre de quien recibió el equipo *</label><input class="form-control" id="received_by" name="received_by" value="{{ form_values.get('received_by') if form_values else '' }}" required></div>
+        <div class="col-md-6"><label class="form-label" for="technician_name">Técnico de soporte</label><input class="form-control" id="technician_name" value="{{ order.technician_name if order else g.user.username }}" readonly></div>
+        <div class="col-md-6"><label class="form-label" for="received_by">Nombre de quien recibió el equipo *</label><input class="form-control" id="received_by" name="received_by" value="{{ form_values.get('received_by') if form_values else (order.received_by if order else '') }}" required></div>
       </div>
     </section>
 
-    <div class="d-flex justify-content-end gap-2"><a class="btn btn-light" href="{{ url_for('maintenance') }}">Cancelar</a><button class="btn btn-primary" type="submit">Guardar orden</button></div>
+    <div class="d-flex justify-content-end gap-2"><a class="btn btn-light" href="{{ url_for('maintenance') }}">Cancelar</a><button class="btn btn-primary" type="submit">{{ 'Guardar cambios' if order else 'Guardar orden' }}</button></div>
   </form>
+
+  {% if order %}
+  <section class="form-card mt-4" aria-labelledby="status-actions-heading">
+    <h2 class="h5" id="status-actions-heading">Estado de la orden: <span class="order-status order-status-{{ order.status|lower }}">{{ order.status }}</span></h2>
+    <div class="d-flex flex-wrap gap-2">
+      <form method="post"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="status_action" value="done"><button class="btn btn-success" type="submit">Terminar mantenimiento</button></form>
+      <form method="post"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="status_action" value="pending"><button class="btn btn-warning" type="submit">Pendiente</button></form>
+      <form method="post" onsubmit="return confirm('¿Cancelar y archivar esta orden de servicio?');"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="status_action" value="cancel"><button class="btn btn-outline-danger" type="submit">Cancelar</button></form>
+    </div>
+  </section>
+  {% endif %}
 </div>
 {% endblock %}
 {% block scripts %}
