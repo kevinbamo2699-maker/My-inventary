@@ -1,0 +1,107 @@
+{% extends "base.html" %}
+{% block title %}Orden de servicio · Inventario Marina{% endblock %}
+{% block content %}
+<div class="form-page service-order-page">
+  <a class="back-link" href="{{ url_for('maintenance') }}">← Volver a mantenimiento</a>
+  <div class="eyebrow mt-4">Mantenimiento</div>
+  <h1 class="h2 mb-1">Orden de Servicio</h1>
+  <p class="text-secondary mb-4">Los datos del equipo, folio y técnico se calculan automáticamente.</p>
+
+  <form class="form-card" method="post">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+
+    <section class="form-section">
+      <h2 class="h6">Datos del equipo</h2>
+      <div class="row g-3">
+        <div class="col-md-6"><label class="form-label" for="equipment_type">Tipo de equipo</label><input class="form-control" id="equipment_type" value="{{ item.equipment_type }}" readonly></div>
+        <div class="col-md-6"><label class="form-label" for="brand">Marca</label><input class="form-control" id="brand" value="{{ item.brand }}" readonly></div>
+        <div class="col-md-6"><label class="form-label" for="model">Modelo</label><input class="form-control" id="model" value="{{ item.model }}" readonly></div>
+        <div class="col-md-6"><label class="form-label" for="serial_number">Número de serie</label><input class="form-control" id="serial_number" value="{{ item.serial_number }}" readonly></div>
+        <div class="col-md-6"><label class="form-label" for="area_name">Área asignada</label><input class="form-control" id="area_name" value="{{ item.area_name }}" readonly></div>
+        <div class="col-md-6"><label class="form-label" for="assigned_to">Persona asignada</label><input class="form-control" id="assigned_to" value="{{ item.assigned_to or 'Sin asignar' }}" readonly></div>
+        <div class="col-md-6"><label class="form-label" for="equipment_status">Estatus</label><input class="form-control" id="equipment_status" value="{{ item.status }}" readonly></div>
+        <div class="col-md-6"><label class="form-label" for="equipment_name">Nombre del equipo</label><input class="form-control" id="equipment_name" value="{{ item.name }}" readonly></div>
+      </div>
+    </section>
+
+    <section class="form-section">
+      <h2 class="h6">Datos del servicio</h2>
+      <div class="row g-3">
+        <div class="col-md-6"><label class="form-label" for="folio">Folio</label><input class="form-control" id="folio" value="{{ folio }}" readonly></div>
+        <div class="col-md-6"><label class="form-label" for="priority">Prioridad *</label><select class="form-select" id="priority" name="priority" required><option value="">Selecciona prioridad</option>{% for priority in priorities %}<option {% if form_values and form_values.get('priority') == priority %}selected{% endif %}>{{ priority }}</option>{% endfor %}</select></div>
+        <div class="col-md-4"><label class="form-label" for="start_date">Fecha de inicio *</label><input class="form-control" id="start_date" name="start_date" type="date" value="{{ form_values.get('start_date') if form_values else '' }}" required></div>
+        <div class="col-md-4"><label class="form-label" for="end_date">Fecha de término *</label><input class="form-control" id="end_date" name="end_date" type="date" value="{{ form_values.get('end_date') if form_values else '' }}" required></div>
+        <div class="col-md-4"><label class="form-label" for="duration_days">Duración</label><div class="input-group"><input class="form-control" id="duration_days" value="0" readonly><span class="input-group-text">día(s)</span></div></div>
+      </div>
+    </section>
+
+    <section class="form-section">
+      <h2 class="h6">Tipo de Servicio</h2>
+      <div class="service-options">
+        {% for service_type in service_types %}
+        <div class="form-check">
+          <input class="form-check-input" type="checkbox" id="service_type_{{ loop.index }}" name="service_types" value="{{ service_type }}" {% if form_values and service_type in form_values.getlist('service_types') %}checked{% endif %}>
+          <label class="form-check-label" for="service_type_{{ loop.index }}">{{ service_type }}</label>
+        </div>
+        {% endfor %}
+      </div>
+    </section>
+
+    <section class="form-section">
+      <h2 class="h6">Diagnóstico del servicio</h2>
+      <div class="row g-3">
+        <div class="col-md-6"><label class="form-label" for="reported_failure">Falla reportada *</label><textarea class="form-control" id="reported_failure" name="reported_failure" rows="5" required>{{ form_values.get('reported_failure') if form_values else '' }}</textarea></div>
+        <div class="col-md-6"><label class="form-label" for="diagnosis">Diagnóstico *</label><textarea class="form-control" id="diagnosis" name="diagnosis" rows="5" required>{{ form_values.get('diagnosis') if form_values else '' }}</textarea></div>
+      </div>
+    </section>
+
+    <section class="form-section">
+      <h2 class="h6">Estado del equipo</h2>
+      <div class="service-options">
+        {% for condition in conditions %}
+        <div class="form-check">
+          <input class="form-check-input condition-option" type="checkbox" id="condition_{{ loop.index }}" name="equipment_condition" value="{{ condition }}" {% if form_values and form_values.get('equipment_condition') == condition %}checked{% endif %}>
+          <label class="form-check-label" for="condition_{{ loop.index }}">{{ condition }}</label>
+        </div>
+        {% endfor %}
+      </div>
+      <label class="form-label mt-3" for="recommendations">Recomendaciones y pendientes</label>
+      <textarea class="form-control" id="recommendations" name="recommendations" rows="4">{{ form_values.get('recommendations') if form_values else '' }}</textarea>
+    </section>
+
+    <section class="form-section">
+      <h2 class="h6">Refacciones y materiales utilizados</h2>
+      <div class="table-responsive">
+        <table class="table align-middle material-table" id="materials-table">
+          <thead><tr><th style="width: 150px;">Cantidad</th><th>Descripción</th><th style="width: 60px;"></th></tr></thead>
+          <tbody>
+            {% set submitted_quantities = form_values.getlist('material_quantity') if form_values else [] %}
+            {% set submitted_descriptions = form_values.getlist('material_description') if form_values else [] %}
+            {% if submitted_quantities %}
+              {% for quantity in submitted_quantities %}
+              <tr><td><input class="form-control" name="material_quantity" type="number" min="1" value="{{ quantity }}"></td><td><input class="form-control" name="material_description" value="{{ submitted_descriptions[loop.index0] }}"></td><td><button class="btn btn-sm btn-outline-danger remove-material" type="button" aria-label="Eliminar fila">×</button></td></tr>
+              {% endfor %}
+            {% else %}
+              <tr><td><input class="form-control" name="material_quantity" type="number" min="1"></td><td><input class="form-control" name="material_description"></td><td><button class="btn btn-sm btn-outline-danger remove-material" type="button" aria-label="Eliminar fila">×</button></td></tr>
+            {% endif %}
+          </tbody>
+        </table>
+      </div>
+      <button class="btn btn-sm btn-outline-primary" id="add-material" type="button">Agregar refacción o material</button>
+    </section>
+
+    <section class="form-section">
+      <h2 class="h6">Entrega del equipo</h2>
+      <div class="row g-3">
+        <div class="col-md-6"><label class="form-label" for="technician_name">Técnico de soporte</label><input class="form-control" id="technician_name" value="{{ g.user.username }}" readonly></div>
+        <div class="col-md-6"><label class="form-label" for="received_by">Nombre de quien recibió el equipo *</label><input class="form-control" id="received_by" name="received_by" value="{{ form_values.get('received_by') if form_values else '' }}" required></div>
+      </div>
+    </section>
+
+    <div class="d-flex justify-content-end gap-2"><a class="btn btn-light" href="{{ url_for('maintenance') }}">Cancelar</a><button class="btn btn-primary" type="submit">Guardar orden</button></div>
+  </form>
+</div>
+{% endblock %}
+{% block scripts %}
+<script src="{{ url_for('static', filename='service-order.js') }}" defer></script>
+{% endblock %}
