@@ -45,6 +45,7 @@ def initialize_schema(db):
             invoice_number TEXT NOT NULL DEFAULT '',
             invoice_file TEXT,
             purchase_order_file TEXT,
+            responsiva_file TEXT,
             provider_id INTEGER NOT NULL REFERENCES providers(id),
             assigned_to TEXT NOT NULL DEFAULT '',
             status TEXT NOT NULL DEFAULT 'Activo'
@@ -155,6 +156,7 @@ def initialize_schema(db):
         "generation": "TEXT NOT NULL DEFAULT ''",
         "operating_system": "TEXT NOT NULL DEFAULT ''",
         "invoice_number": "TEXT NOT NULL DEFAULT ''",
+        "responsiva_file": "TEXT",
     }
     for column, definition in new_columns.items():
         if column not in existing_columns:
@@ -278,12 +280,12 @@ def insert_equipment(db, values):
             (model, equipment_type, brand, ram, disk_space, storage_type,
              processor, generation, operating_system, serial_number, name, area_id,
              warranty_expiration, invoice_number, invoice_file, purchase_order_file,
-             provider_id, assigned_to, status)
+             responsiva_file, provider_id, assigned_to, status)
         VALUES
             (:model, :equipment_type, :brand, :ram, :disk_space, :storage_type,
              :processor, :generation, :operating_system, :serial_number, :name, :area_id,
              :warranty_expiration, :invoice_number, :invoice_file, :purchase_order_file,
-             :provider_id, :assigned_to, :status)
+             :responsiva_file, :provider_id, :assigned_to, :status)
         """,
         values,
     )
@@ -299,7 +301,8 @@ def update_equipment_admin(db, values):
             operating_system=:operating_system, serial_number=:serial_number, name=:name,
             area_id=:area_id, warranty_expiration=:warranty_expiration,
             invoice_number=:invoice_number, purchase_order_file=:purchase_order_file,
-            provider_id=:provider_id, assigned_to=:assigned_to, status=:status
+            responsiva_file=:responsiva_file, provider_id=:provider_id,
+            assigned_to=:assigned_to, status=:status
         WHERE id=:id
         """,
         values,
@@ -812,6 +815,9 @@ def list_equipment_for_export(db):
 
 def get_attachment_status(db, filename):
     return db.execute(
-        "SELECT status FROM equipment WHERE invoice_file = ? OR purchase_order_file = ?",
-        (filename, filename),
+        """
+        SELECT status FROM equipment
+        WHERE invoice_file = ? OR purchase_order_file = ? OR responsiva_file = ?
+        """,
+        (filename, filename, filename),
     ).fetchone()
