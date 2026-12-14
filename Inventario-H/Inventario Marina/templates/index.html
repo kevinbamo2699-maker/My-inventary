@@ -47,6 +47,7 @@
         <td class="text-nowrap">
           {% if item.invoice_file %}<a class="file-link" href="{{ url_for('download_file', filename=item.invoice_file) }}">PDF anterior</a>{% endif %}
           {% if item.purchase_order_file %}<a class="file-link" href="{{ url_for('download_file', filename=item.purchase_order_file) }}">Orden</a>{% endif %}
+          {% if item.responsiva_file %}<a class="file-link" href="{{ url_for('download_file', filename=item.responsiva_file) }}">Responsiva</a>{% endif %}
         </td>
         <td><a class="btn btn-sm btn-outline-primary" href="{{ url_for('equipment_qr', equipment_id=item.id) }}">Ver QR</a></td>
         {% if g.user.role != 'viewer' %}
