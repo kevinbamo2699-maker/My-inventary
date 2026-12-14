@@ -197,6 +197,8 @@ def describe_equipment_changes(item, values):
 
     if item["purchase_order_file"] != values["purchase_order_file"]:
         changes.append("Orden de compra: archivo actualizado")
+    if item["responsiva_file"] != values["responsiva_file"]:
+        changes.append("Responsiva de equipo: archivo actualizado")
     return changes
 
 
@@ -303,6 +305,7 @@ def read_equipment_form(existing=None, admin=True):
         provider_id = request.form.get("provider_id", "")
         invoice_file = existing["invoice_file"] if existing else None
         purchase_order_file = existing["purchase_order_file"] if existing else None
+        responsiva_file = existing["responsiva_file"] if existing else None
     else:
         model = existing["model"]
         equipment_type = existing["equipment_type"]
@@ -319,6 +322,7 @@ def read_equipment_form(existing=None, admin=True):
         provider_id = existing["provider_id"]
         invoice_file = existing["invoice_file"]
         purchase_order_file = existing["purchase_order_file"]
+        responsiva_file = existing["responsiva_file"]
 
     name = request.form.get("name", "").strip()
     area_id = request.form.get("area_id", "")
@@ -341,15 +345,8 @@ def read_equipment_form(existing=None, admin=True):
         or not warranty_expiration
         or not invoice_number
         or not provider_id
-        or not (
-            purchase_order_file
-            or (
-                request.files.get("purchase_order_file")
-                and request.files["purchase_order_file"].filename
-            )
-        )
     ):
-        raise ValueError("Completa todos los campos obligatorios y adjunta la orden de compra en PDF.")
+        raise ValueError("Completa todos los campos obligatorios.")
 
     try:
         area_id = int(area_id)
@@ -367,6 +364,7 @@ def read_equipment_form(existing=None, admin=True):
         except ValueError:
             raise ValueError("La fecha de garantía no es válida.") from None
         purchase_order_file = save_pdf("purchase_order_file", purchase_order_file)
+        responsiva_file = save_pdf("responsiva_file", responsiva_file)
 
     return {
         "model": model,
@@ -385,6 +383,7 @@ def read_equipment_form(existing=None, admin=True):
         "invoice_number": invoice_number,
         "invoice_file": invoice_file,
         "purchase_order_file": purchase_order_file,
+        "responsiva_file": responsiva_file,
         "provider_id": provider_id,
         "assigned_to": assigned_to,
         "status": status,
@@ -1338,7 +1337,11 @@ def equipment_delete(equipment_id):
     )
     queries.delete_equipment(db, equipment_id)
     db.commit()
-    for filename in (item["invoice_file"], item["purchase_order_file"]):
+    for filename in (
+        item["invoice_file"],
+        item["purchase_order_file"],
+        item["responsiva_file"],
+    ):
         if filename:
             (UPLOAD_FOLDER / filename).unlink(missing_ok=True)
     flash("Equipo eliminado.", "success")
