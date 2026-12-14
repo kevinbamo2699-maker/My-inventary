@@ -369,12 +369,52 @@ def insert_service_order_material(db, service_order_id, quantity, description):
     )
 
 
-def list_service_orders(db):
+def _service_order_filter_clause(filters):
+    filters = filters or {}
+    clauses = []
+    params = []
+    if filters.get("start_date"):
+        clauses.append("o.start_date >= ?")
+        params.append(filters["start_date"])
+    if filters.get("end_date"):
+        clauses.append("o.end_date <= ?")
+        params.append(filters["end_date"])
+    if filters.get("priority"):
+        clauses.append("o.priority = ?")
+        params.append(filters["priority"])
+    if filters.get("folio"):
+        clauses.append("LOWER(o.folio) LIKE ?")
+        params.append(f"%{filters['folio'].lower()}%")
+    if filters.get("equipment"):
+        clauses.append(
+            "(LOWER(o.equipment_name) LIKE ? OR LOWER(o.serial_number) LIKE ?)"
+        )
+        needle = f"%{filters['equipment'].lower()}%"
+        params.extend([needle, needle])
+    if filters.get("service_type"):
+        clauses.append("o.service_types LIKE ?")
+        params.append(f"%{filters['service_type']}%")
+    if filters.get("area_name"):
+        clauses.append("o.area_name = ?")
+        params.append(filters["area_name"])
+    if filters.get("status"):
+        clauses.append("o.status = ?")
+        params.append(filters["status"])
+    if filters.get("equipment_type"):
+        clauses.append("o.equipment_type = ?")
+        params.append(filters["equipment_type"])
+    where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+    return where, params
+
+
+def list_service_orders(db, filters=None):
+    where, params = _service_order_filter_clause(filters)
     return db.execute(
-        """
+        f"""
         SELECT o.*, COUNT(m.id) AS material_count
         FROM service_orders o
         LEFT JOIN service_order_materials m ON m.service_order_id = o.id
+        {where}
         GROUP BY o.id
         ORDER BY
             CASE o.status
@@ -383,8 +423,118 @@ def list_service_orders(db):
                 ELSE 2
             END,
             o.id DESC
-        """
+        """,
+        params,
     ).fetchall()
+
+
+def list_service_orders_by_ids(db, order_ids):
+    if not order_ids:
+        return []
+    placeholders = ",".join("?" for _ in order_ids)
+    return db.execute(
+        f"""
+        SELECT o.*, COUNT(m.id) AS material_count
+        FROM service_orders o
+        LEFT JOIN service_order_materials m ON m.service_order_id = o.id
+        WHERE o.id IN ({placeholders})
+        GROUP BY o.id
+        ORDER BY
+            CASE o.status
+                WHEN 'Activa' THEN 0
+                WHEN 'Hecha' THEN 1
+                ELSE 2
+            END,
+            o.id DESC
+        """,
+        tuple(order_ids),
+    ).fetchall()
+
+
+def list_service_order_filter_options(db):
+    def distinct_values(column):
+        return [
+            row[0]
+            for row in db.execute(
+                f"""
+                SELECT DISTINCT {column}
+                FROM service_orders
+                WHERE {column} IS NOT NULL AND {column} != ''
+                ORDER BY {column}
+                """
+            ).fetchall()
+        ]
+
+    return {
+        "areas": distinct_values("area_name"),
+        "equipment_names": distinct_values("equipment_name"),
+        "equipment_types": distinct_values("equipment_type"),
+    }
+
+
+def service_order_dashboard(db, area_name=None):
+    params = []
+    where = ""
+    if area_name:
+        where = "WHERE area_name = ?"
+        params.append(area_name)
+
+    counts = db.execute(
+        f"""
+        SELECT
+            COALESCE(SUM(CASE WHEN status = 'Activa' THEN 1 ELSE 0 END), 0) AS pending,
+            COALESCE(SUM(CASE WHEN status = 'Hecha' THEN 1 ELSE 0 END), 0) AS done,
+            COALESCE(SUM(CASE WHEN status = 'Archivada' THEN 1 ELSE 0 END), 0) AS archived
+        FROM service_orders
+        {where}
+        """,
+        params,
+    ).fetchone()
+
+    scoped_and = "AND area_name = ?" if area_name else ""
+    scoped_params = [area_name] if area_name else []
+    pending_orders = db.execute(
+        f"""
+        SELECT * FROM service_orders
+        WHERE status = 'Activa' {scoped_and}
+        ORDER BY id DESC LIMIT 8
+        """,
+        scoped_params,
+    ).fetchall()
+    done_orders = db.execute(
+        f"""
+        SELECT * FROM service_orders
+        WHERE status = 'Hecha' {scoped_and}
+        ORDER BY id DESC LIMIT 8
+        """,
+        scoped_params,
+    ).fetchall()
+    recent_orders = db.execute(
+        f"""
+        SELECT * FROM service_orders
+        {where}
+        ORDER BY created_at DESC, id DESC
+        LIMIT 6
+        """,
+        params,
+    ).fetchall()
+    return {
+        "counts": counts,
+        "pending_orders": pending_orders,
+        "done_orders": done_orders,
+        "recent_orders": recent_orders,
+        "areas": [
+            row[0]
+            for row in db.execute(
+                """
+                SELECT DISTINCT area_name
+                FROM service_orders
+                WHERE area_name IS NOT NULL AND area_name != ''
+                ORDER BY area_name
+                """
+            ).fetchall()
+        ],
+    }
 
 
 def get_service_order(db, service_order_id):

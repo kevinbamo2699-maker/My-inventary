@@ -51,6 +51,7 @@ SERVICE_TYPES = (
     "Otros",
 )
 SERVICE_PRIORITIES = ("Alta", "Media", "Baja")
+SERVICE_STATUSES = ("Activa", "Hecha", "Archivada")
 EQUIPMENT_CONDITIONS = ("Operativo", "Con limitaciones", "Fuera de servicio")
 MIN_PASSWORD_LENGTH = 8
 
@@ -579,14 +580,381 @@ def index():
     )
 
 
+def read_service_order_filters(args):
+    """Lee los filtros del buscador de órdenes y descarta valores vacíos."""
+    folio = args.get("folio", "").strip()[:80]
+    equipment = args.get("equipment", "").strip()[:120]
+    start_date = args.get("start_date", "").strip()
+    end_date = args.get("end_date", "").strip()
+    priority = args.get("priority", "").strip()
+    service_type = args.get("service_type", "").strip()
+    area_name = args.get("area", "").strip()
+    status = args.get("status", "").strip()
+    equipment_type = args.get("equipment_type", "").strip()
+
+    if start_date:
+        try:
+            date.fromisoformat(start_date)
+        except ValueError:
+            start_date = ""
+    if end_date:
+        try:
+            date.fromisoformat(end_date)
+        except ValueError:
+            end_date = ""
+    if priority not in SERVICE_PRIORITIES:
+        priority = ""
+    if service_type not in SERVICE_TYPES:
+        service_type = ""
+    if status not in SERVICE_STATUSES:
+        status = ""
+
+    filters = {
+        "folio": folio,
+        "equipment": equipment,
+        "start_date": start_date,
+        "end_date": end_date,
+        "priority": priority,
+        "service_type": service_type,
+        "area_name": area_name,
+        "status": status,
+        "equipment_type": equipment_type,
+    }
+    return {key: value for key, value in filters.items() if value}
+
+
+def parse_service_order_ids(raw_ids):
+    order_ids = []
+    seen = set()
+    for value in raw_ids:
+        try:
+            order_id = int(value)
+        except (TypeError, ValueError):
+            continue
+        if order_id > 0 and order_id not in seen:
+            seen.add(order_id)
+            order_ids.append(order_id)
+    return order_ids
+
+
+def service_order_materials_text(db, order_id):
+    materials = queries.list_service_order_materials(db, order_id)
+    if not materials:
+        return "—"
+    return "; ".join(
+        f"{material['quantity']} × {material['description']}" for material in materials
+    )
+
+
+def build_service_orders_workbook(db, orders):
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.title = "Órdenes de servicio"
+    sheet.append(
+        [
+            "Folio",
+            "Equipo",
+            "Número de serie",
+            "Tipo de equipo",
+            "Área asignada",
+            "Fecha de inicio",
+            "Fecha de término",
+            "Duración (días)",
+            "Prioridad",
+            "Tipo de servicio",
+            "Estatus",
+            "Técnico",
+            "Recibido por",
+            "Falla reportada",
+            "Diagnóstico",
+            "Condición",
+            "Materiales",
+        ]
+    )
+    for order in orders:
+        sheet.append(
+            [
+                order["folio"],
+                order["equipment_name"],
+                order["serial_number"],
+                order["equipment_type"],
+                order["area_name"],
+                order["start_date"],
+                order["end_date"],
+                order["duration_days"],
+                order["priority"],
+                order["service_types"].replace("\n", ", "),
+                order["status"],
+                order["technician_name"],
+                order["received_by"],
+                order["reported_failure"],
+                order["diagnosis"],
+                order["equipment_condition"],
+                service_order_materials_text(db, order["id"]),
+            ]
+        )
+    sheet.freeze_panes = "A2"
+    if sheet.max_row > 1:
+        sheet.auto_filter.ref = sheet.dimensions
+    for column in sheet.columns:
+        letter = column[0].column_letter
+        sheet.column_dimensions[letter].width = min(
+            max(len(str(cell.value or "")) for cell in column) + 2, 36
+        )
+    output = BytesIO()
+    workbook.save(output)
+    output.seek(0)
+    return output
+
+
+def build_service_orders_pdf(db, orders):
+    from xml.sax.saxutils import escape
+
+    from reportlab.lib import colors
+    from reportlab.lib.pagesizes import letter, landscape
+    from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
+    from reportlab.lib.units import cm
+    from reportlab.platypus import (
+        Paragraph,
+        SimpleDocTemplate,
+        Spacer,
+        Table,
+        TableStyle,
+    )
+
+    output = BytesIO()
+    styles = getSampleStyleSheet()
+    title_style = ParagraphStyle(
+        "OrderTitle",
+        parent=styles["Heading1"],
+        fontSize=14,
+        textColor=colors.HexColor("#073146"),
+        spaceAfter=8,
+    )
+    label_style = ParagraphStyle(
+        "OrderLabel",
+        parent=styles["Normal"],
+        fontSize=8,
+        textColor=colors.HexColor("#36576c"),
+        leading=11,
+    )
+    value_style = ParagraphStyle(
+        "OrderValue",
+        parent=styles["Normal"],
+        fontSize=9,
+        leading=12,
+    )
+
+    def text(value):
+        return escape(str(value or "—"))
+
+    def detail_flowables(order):
+        fields = [
+            ("Folio", order["folio"]),
+            ("Equipo", f"{order['equipment_name']} ({order['serial_number']})"),
+            ("Tipo de equipo", order["equipment_type"]),
+            ("Área asignada", order["area_name"]),
+            ("Fechas", f"{order['start_date']} a {order['end_date']} ({order['duration_days']} día(s))"),
+            ("Prioridad", order["priority"]),
+            ("Tipo de servicio", order["service_types"].replace("\n", ", ")),
+            ("Estatus", order["status"]),
+            ("Técnico", order["technician_name"]),
+            ("Recibido por", order["received_by"]),
+            ("Falla reportada", order["reported_failure"]),
+            ("Diagnóstico", order["diagnosis"]),
+            ("Condición", order["equipment_condition"]),
+            ("Recomendaciones", order["recommendations"]),
+            ("Materiales", service_order_materials_text(db, order["id"])),
+        ]
+        rows = [
+            [
+                Paragraph(text(label), label_style),
+                Paragraph(text(value), value_style),
+            ]
+            for label, value in fields
+        ]
+        table = Table(rows, colWidths=[4.2 * cm, 13.3 * cm])
+        table.setStyle(
+            TableStyle(
+                [
+                    ("BACKGROUND", (0, 0), (0, -1), colors.HexColor("#f4fafc")),
+                    ("BOX", (0, 0), (-1, -1), 0.4, colors.HexColor("#032e41")),
+                    ("INNERGRID", (0, 0), (-1, -1), 0.3, colors.HexColor("#dbe8ee")),
+                    ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                    ("LEFTPADDING", (0, 0), (-1, -1), 6),
+                    ("RIGHTPADDING", (0, 0), (-1, -1), 6),
+                    ("TOPPADDING", (0, 0), (-1, -1), 5),
+                    ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
+                ]
+            )
+        )
+        return [
+            Paragraph(f"Orden de servicio {text(order['folio'])}", title_style),
+            table,
+        ]
+
+    if len(orders) == 1:
+        document = SimpleDocTemplate(
+            output,
+            pagesize=letter,
+            title="Orden de servicio",
+            leftMargin=1.5 * cm,
+            rightMargin=1.5 * cm,
+            topMargin=1.4 * cm,
+            bottomMargin=1.4 * cm,
+        )
+        document.build(detail_flowables(orders[0]))
+    else:
+        document = SimpleDocTemplate(
+            output,
+            pagesize=landscape(letter),
+            title="Órdenes de servicio",
+            leftMargin=1.2 * cm,
+            rightMargin=1.2 * cm,
+            topMargin=1.2 * cm,
+            bottomMargin=1.2 * cm,
+        )
+        header = [
+            Paragraph("<b>Folio</b>", label_style),
+            Paragraph("<b>Equipo</b>", label_style),
+            Paragraph("<b>Área</b>", label_style),
+            Paragraph("<b>Fechas</b>", label_style),
+            Paragraph("<b>Prioridad</b>", label_style),
+            Paragraph("<b>Servicio</b>", label_style),
+            Paragraph("<b>Estatus</b>", label_style),
+        ]
+        body = [header]
+        for order in orders:
+            body.append(
+                [
+                    Paragraph(text(order["folio"]), value_style),
+                    Paragraph(text(order["equipment_name"]), value_style),
+                    Paragraph(text(order["area_name"]), value_style),
+                    Paragraph(
+                        text(f"{order['start_date']} a {order['end_date']}"),
+                        value_style,
+                    ),
+                    Paragraph(text(order["priority"]), value_style),
+                    Paragraph(
+                        text(order["service_types"].replace("\n", ", ")),
+                        value_style,
+                    ),
+                    Paragraph(text(order["status"]), value_style),
+                ]
+            )
+        table = Table(
+            body,
+            colWidths=[3.4 * cm, 4.2 * cm, 3.4 * cm, 4.3 * cm, 2.2 * cm, 5.4 * cm, 2.4 * cm],
+            repeatRows=1,
+        )
+        table.setStyle(
+            TableStyle(
+                [
+                    ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#f4fafc")),
+                    ("BOX", (0, 0), (-1, -1), 0.4, colors.HexColor("#032e41")),
+                    ("INNERGRID", (0, 0), (-1, -1), 0.3, colors.HexColor("#dbe8ee")),
+                    ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                    ("LEFTPADDING", (0, 0), (-1, -1), 4),
+                    ("RIGHTPADDING", (0, 0), (-1, -1), 4),
+                    ("TOPPADDING", (0, 0), (-1, -1), 4),
+                    ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+                ]
+            )
+        )
+        stories = [
+            Paragraph("Órdenes de servicio", title_style),
+            Paragraph(f"{len(orders)} registro(s) exportado(s).", value_style),
+            Spacer(1, 0.3 * cm),
+            table,
+        ]
+        document.build(stories)
+    output.seek(0)
+    return output
+
+
 @app.get("/mantenimiento")
 @login_required
 def maintenance():
     """Muestra las órdenes de servicio activas, hechas y archivadas."""
     db = get_db()
+    filters = read_service_order_filters(request.args)
+    dashboard_area = request.args.get("dashboard_area", "").strip()
+    dashboard = queries.service_order_dashboard(db, dashboard_area or None)
+    if dashboard_area and dashboard_area not in dashboard["areas"]:
+        dashboard_area = ""
+        dashboard = queries.service_order_dashboard(db)
+    filter_options = queries.list_service_order_filter_options(db)
     return render_template(
         "maintenance.html",
-        orders=queries.list_service_orders(db),
+        orders=queries.list_service_orders(db, filters),
+        filters=filters,
+        filter_options=filter_options,
+        service_types=SERVICE_TYPES,
+        priorities=SERVICE_PRIORITIES,
+        statuses=SERVICE_STATUSES,
+        dashboard=dashboard,
+        dashboard_area=dashboard_area,
+    )
+
+
+@app.post("/mantenimiento/ordenes/exportar")
+@login_required
+def service_orders_export():
+    """Exporta las órdenes seleccionadas a Excel o PDF."""
+    export_format = request.form.get("export_format", "").strip().lower()
+    order_ids = parse_service_order_ids(request.form.getlist("order_ids"))
+    if export_format not in {"xlsx", "pdf"}:
+        abort(400, description="El formato de exportación no es válido.")
+    if not order_ids:
+        flash("Selecciona al menos una orden de servicio para exportar.", "danger")
+        return redirect(url_for("maintenance"))
+    db = get_db()
+    orders = queries.list_service_orders_by_ids(db, order_ids)
+    if not orders:
+        flash("No se encontraron las órdenes seleccionadas.", "danger")
+        return redirect(url_for("maintenance"))
+    stamp = datetime.now().strftime("%Y%m%d-%H%M")
+    if export_format == "xlsx":
+        output = build_service_orders_workbook(db, orders)
+        return send_file(
+            output,
+            as_attachment=True,
+            download_name=f"ordenes-servicio-{stamp}.xlsx",
+            mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        )
+    output = build_service_orders_pdf(db, orders)
+    return send_file(
+        output,
+        as_attachment=True,
+        download_name=f"ordenes-servicio-{stamp}.pdf",
+        mimetype="application/pdf",
+    )
+
+
+@app.get("/mantenimiento/ordenes/<int:service_order_id>/exportar.<fmt>")
+@login_required
+def service_order_export(service_order_id, fmt):
+    """Exporta una sola orden de servicio a Excel o PDF."""
+    fmt = fmt.lower()
+    if fmt not in {"xlsx", "pdf"}:
+        abort(404)
+    db = get_db()
+    orders = queries.list_service_orders_by_ids(db, [service_order_id])
+    if not orders:
+        abort(404)
+    folio = orders[0]["folio"].replace("/", "-")
+    if fmt == "xlsx":
+        return send_file(
+            build_service_orders_workbook(db, orders),
+            as_attachment=True,
+            download_name=f"{folio}.xlsx",
+            mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        )
+    return send_file(
+        build_service_orders_pdf(db, orders),
+        as_attachment=True,
+        download_name=f"{folio}.pdf",
+        mimetype="application/pdf",
     )
 
 

@@ -674,12 +674,55 @@ class InventoryFlowTests(unittest.TestCase):
             [(1, "Fuente de poder"), (2, "Tornillos")],
         )
         updated_page = self.client.get("/mantenimiento")
-        self.assertIn(
-            f"OS-{date.today().isoformat().replace('-', '')}-0001".encode(),
-            updated_page.data,
-        )
+        folio = f"OS-{date.today().isoformat().replace('-', '')}-0001"
+        self.assertIn(folio.encode(), updated_page.data)
         self.assertIn(b"Activa", updated_page.data)
         self.assertIn(b"order-status-activa", updated_page.data)
+        self.assertIn(b"Dashboard de \xc3\xb3rdenes", updated_page.data)
+        self.assertIn(b"Buscar \xc3\xb3rdenes de servicio", updated_page.data)
+        self.assertIn(b"Exportar", updated_page.data)
+        self.assertIn(b"order-select", updated_page.data)
+
+        filtered_alta = self.client.get("/mantenimiento?priority=Alta")
+        self.assertIn(folio.encode(), filtered_alta.data)
+        self.assertIn(b"1 registro(s)", filtered_alta.data)
+        filtered_baja = self.client.get("/mantenimiento?priority=Baja")
+        self.assertIn(b"0 registro(s)", filtered_baja.data)
+        self.assertIn(
+            "No hay órdenes de servicio que coincidan con los filtros.".encode(),
+            filtered_baja.data,
+        )
+        filtered_area = self.client.get("/mantenimiento?area=Operaciones")
+        self.assertIn(folio.encode(), filtered_area.data)
+        dashboard_area = self.client.get("/mantenimiento?dashboard_area=Operaciones")
+        self.assertIn("en Operaciones".encode(), dashboard_area.data)
+
+        excel_response = self.client.get(
+            f"/mantenimiento/ordenes/{order['id']}/exportar.xlsx"
+        )
+        self.assertEqual(excel_response.status_code, 200)
+        self.assertIn(
+            "spreadsheetml.sheet",
+            excel_response.mimetype,
+        )
+        exported_book = load_workbook(BytesIO(excel_response.data), read_only=True)
+        self.assertEqual(exported_book.active["A2"].value, folio)
+        self.assertEqual(exported_book.active["B2"].value, "Laptop mantenimiento")
+
+        pdf_response = self.client.get(
+            f"/mantenimiento/ordenes/{order['id']}/exportar.pdf"
+        )
+        self.assertEqual(pdf_response.status_code, 200)
+        self.assertEqual(pdf_response.mimetype, "application/pdf")
+        self.assertTrue(pdf_response.data.startswith(b"%PDF"))
+
+        bulk_excel = self.post(
+            "/mantenimiento/ordenes/exportar",
+            {"export_format": "xlsx", "order_ids": [str(order["id"])]},
+        )
+        self.assertEqual(bulk_excel.status_code, 200)
+        bulk_book = load_workbook(BytesIO(bulk_excel.data), read_only=True)
+        self.assertEqual(bulk_book.active["A2"].value, folio)
 
         edit_page = self.client.get(f"/mantenimiento/ordenes/{order['id']}/editar")
         self.assertEqual(edit_page.status_code, 200)
