@@ -1,9 +1,13 @@
 import hmac
+import ipaddress
 from io import BytesIO
+from http.cookiejar import CookieJar
 import os
 import re
 import secrets
 import sqlite3
+from urllib.error import HTTPError, URLError
+from urllib.request import HTTPCookieProcessor, HTTPRedirectHandler, Request as UrlRequest, build_opener
 import uuid
 from datetime import date, datetime
 from functools import wraps
@@ -1139,9 +1143,9 @@ def service_order_history(service_order_id):
 
 
 @app.get("/administracion")
-@roles_required("admin")
+@roles_required("admin", "standard")
 def administration():
-    """Agrupa los catálogos de áreas y proveedores bajo Administración."""
+    """Agrupa la gestión de usuarios y los catálogos bajo Administración."""
     return render_template("administration.html")
 
 
@@ -1412,6 +1416,222 @@ def provider_detail(provider_id):
         abort(404)
     equipment = queries.list_equipment_for_provider(db, provider_id)
     return render_template("catalog_detail.html", title="Proveedor", entry=provider, equipment=equipment)
+
+
+COPISA_STATUSES = ("Activo", "Inactivo", "En mantenimiento")
+COPISA_TONER_IPS = frozenset({"10.1.102.244", "10.1.102.227"})
+TONER_MODEL_PATH = "js/jssrc/model/startwlm/Hme_Toner.model.htm"
+TONER_LEVEL_LIMIT = 256 * 1024
+
+
+class NoPrinterRedirectHandler(HTTPRedirectHandler):
+    def redirect_request(self, request, fp, code, msg, headers, new_url):
+        return None
+
+
+def parse_kyocera_toner_model(model_html):
+    """Convierte el modelo público de Kyocera en niveles de tóner legibles."""
+    mode_match = re.search(
+        r"_pp\.ColorOrMono\s*=\s*['\"](color|mono)['\"]", model_html
+    )
+    if mode_match is None:
+        return {"levels": [], "error": "La impresora no proporcionó el tipo de tóner."}
+
+    raw_levels = re.findall(
+        r"Renaming\.push\(parseInt\(\s*['\"]([^'\"]*)['\"]\s*,\s*10\s*\)\)",
+        model_html,
+    )
+    colors = ("Negro",) if mode_match.group(1) == "mono" else (
+        "Negro", "Cian", "Magenta", "Amarillo"
+    )
+    if len(raw_levels) < len(colors):
+        return {"levels": [], "error": "La impresora no proporcionó todos los niveles."}
+
+    levels = []
+    for color, raw_level in zip(colors, raw_levels):
+        try:
+            percent = int(raw_level)
+        except ValueError:
+            percent = None
+        if percent is not None and not 0 <= percent <= 100:
+            percent = None
+        levels.append({"name": color, "percent": percent})
+    return {"levels": levels, "error": None}
+
+
+def read_printer_toner(ip_address):
+    """Lee los porcentajes públicos de tóner de las impresoras autorizadas."""
+    try:
+        address = str(ipaddress.ip_address(ip_address))
+    except ValueError:
+        return {"levels": [], "error": "La dirección IP de la impresora no es válida."}
+    if address not in COPISA_TONER_IPS:
+        return {"levels": [], "error": "La consulta automática no está habilitada para esta IP."}
+
+    base_url = f"http://{address}/"
+    opener = build_opener(
+        HTTPCookieProcessor(CookieJar()),
+        NoPrinterRedirectHandler(),
+    )
+
+    def fetch(path, referer=None):
+        headers = {
+            "User-Agent": "Mozilla/5.0",
+            "Accept": "text/html,*/*",
+        }
+        if referer:
+            headers["Referer"] = referer
+        request = UrlRequest(base_url + path, headers=headers)
+        with opener.open(request, timeout=5) as response:
+            body = response.read(TONER_LEVEL_LIMIT + 1)
+        if len(body) > TONER_LEVEL_LIMIT:
+            raise ValueError("La respuesta de la impresora excede el tamaño permitido.")
+        return body.decode("utf-8", "replace")
+
+    try:
+        fetch("")
+        fetch("startwlm/Start_Wlm.htm", referer=base_url)
+        model_html = fetch(TONER_MODEL_PATH, referer=base_url + "startwlm/Hme_Toner.htm")
+    except HTTPError as error:
+        return {"levels": [], "error": f"La impresora respondió con HTTP {error.code}."}
+    except (URLError, TimeoutError, ValueError) as error:
+        reason = getattr(error, "reason", error)
+        return {"levels": [], "error": f"No se pudo consultar la impresora: {reason}"}
+
+    return parse_kyocera_toner_model(model_html)
+
+
+def copisa_template_values(devices):
+    """Prepara lecturas de tóner y enlaces para los equipos COPISA."""
+    return {
+        "toner_statuses": {
+            device["id"]: read_printer_toner(device["ip_address"])
+            for device in devices
+        },
+        "printer_urls": {
+            device["id"]: copisa_printer_url(device["ip_address"])
+            for device in devices
+        },
+    }
+
+
+def read_copisa_equipment_form():
+    """Valida los datos capturados para un equipo del inventario COPISA."""
+    values = {
+        "brand": request.form.get("brand", "").strip()[:100],
+        "model": request.form.get("model", "").strip()[:120],
+        "ip_address": request.form.get("ip_address", "").strip(),
+        "toner": request.form.get("toner", "").strip()[:100],
+        "location": request.form.get("location", "").strip()[:120],
+        "copisa_id": request.form.get("copisa_id", "").strip()[:80],
+        "connection_type": request.form.get("connection_type", "").strip()[:80],
+        "serial_number": request.form.get("serial_number", "").strip()[:120],
+        "status": request.form.get("status", "").strip(),
+        "port": request.form.get("port", "").strip(),
+    }
+    if any(not values[field] for field in (
+        "brand", "model", "ip_address", "location", "copisa_id",
+        "connection_type", "serial_number", "status", "port",
+    )):
+        raise ValueError("Completa todos los campos obligatorios.")
+    try:
+        address = ipaddress.ip_address(values["ip_address"])
+    except ValueError as error:
+        raise ValueError("Ingresa una dirección IP válida para la impresora.") from error
+    values["ip_address"] = str(address)
+    if values["status"] not in COPISA_STATUSES:
+        raise ValueError("Selecciona un estatus válido.")
+    try:
+        values["port"] = int(values["port"])
+    except ValueError as error:
+        raise ValueError("El puerto debe ser un número entre 1 y 65535.") from error
+    if not 1 <= values["port"] <= 65535:
+        raise ValueError("El puerto debe ser un número entre 1 y 65535.")
+    return values
+
+
+def copisa_printer_url(ip_address):
+    """Crea un enlace HTTP para la página pública del dispositivo seleccionado."""
+    address = ipaddress.ip_address(ip_address)
+    host = f"[{address}]" if address.version == 6 else str(address)
+    return f"http://{host}/"
+
+
+@app.get("/proveedores/copisa")
+@roles_required("admin")
+def copisa_inventory():
+    """Muestra el inventario COPISA y los niveles de tóner de cada impresora."""
+    devices = queries.list_copisa_equipment(get_db())
+    return render_template(
+        "copisa.html",
+        devices=devices,
+        **copisa_template_values(devices),
+        statuses=COPISA_STATUSES,
+        item=None,
+    )
+
+
+@app.post("/proveedores/copisa")
+@roles_required("admin")
+def copisa_equipment_create():
+    """Registra un equipo COPISA y evita direcciones IP o puertos inválidos."""
+    try:
+        values = read_copisa_equipment_form()
+        queries.insert_copisa_equipment(get_db(), values)
+        get_db().commit()
+        flash("Equipo COPISA agregado.", "success")
+        return redirect(url_for("copisa_inventory"))
+    except (ValueError, sqlite3.IntegrityError) as error:
+        get_db().rollback()
+        message = str(error) if isinstance(error, ValueError) else (
+            "El ID COPISA o número de serie ya está registrado."
+        )
+        flash(message, "danger")
+        return redirect(url_for("copisa_inventory"))
+
+
+@app.route("/proveedores/copisa/<int:device_id>/editar", methods=["GET", "POST"])
+@roles_required("admin")
+def copisa_equipment_edit(device_id):
+    """Permite modificar una ficha COPISA existente."""
+    db = get_db()
+    item = queries.get_copisa_equipment(db, device_id)
+    if item is None:
+        abort(404)
+    if request.method == "POST":
+        try:
+            values = read_copisa_equipment_form()
+            queries.update_copisa_equipment(db, device_id, values)
+            db.commit()
+            flash("Equipo COPISA actualizado.", "success")
+            return redirect(url_for("copisa_inventory", equipo=device_id))
+        except (ValueError, sqlite3.IntegrityError) as error:
+            db.rollback()
+            message = str(error) if isinstance(error, ValueError) else (
+                "El ID COPISA o número de serie ya está registrado."
+            )
+            flash(message, "danger")
+    devices = queries.list_copisa_equipment(db)
+    return render_template(
+        "copisa.html",
+        devices=devices,
+        **copisa_template_values(devices),
+        statuses=COPISA_STATUSES,
+        item=item,
+    )
+
+
+@app.post("/proveedores/copisa/<int:device_id>/eliminar")
+@roles_required("admin")
+def copisa_equipment_delete(device_id):
+    """Elimina una ficha del inventario COPISA."""
+    db = get_db()
+    if queries.get_copisa_equipment(db, device_id) is None:
+        abort(404)
+    queries.delete_copisa_equipment(db, device_id)
+    db.commit()
+    flash("Equipo COPISA eliminado.", "success")
+    return redirect(url_for("copisa_inventory"))
 
 
 @app.route("/usuarios", methods=["GET", "POST"])

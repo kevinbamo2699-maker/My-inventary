@@ -27,6 +27,19 @@ def initialize_schema(db):
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             name TEXT NOT NULL UNIQUE
         );
+        CREATE TABLE IF NOT EXISTS copisa_equipment (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            brand TEXT NOT NULL,
+            model TEXT NOT NULL,
+            ip_address TEXT NOT NULL,
+            toner TEXT NOT NULL DEFAULT '',
+            location TEXT NOT NULL,
+            copisa_id TEXT NOT NULL UNIQUE,
+            connection_type TEXT NOT NULL,
+            serial_number TEXT NOT NULL UNIQUE,
+            status TEXT NOT NULL,
+            port INTEGER NOT NULL CHECK (port BETWEEN 1 AND 65535)
+        );
         CREATE TABLE IF NOT EXISTS equipment (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             model TEXT NOT NULL,
@@ -795,6 +808,72 @@ def list_equipment_for_provider(db, provider_id):
         """,
         (provider_id,),
     ).fetchall()
+
+
+# Inventario de equipos del proveedor COPISA
+def list_copisa_equipment(db):
+    return db.execute(
+        "SELECT * FROM copisa_equipment ORDER BY brand, model, serial_number"
+    ).fetchall()
+
+
+def get_copisa_equipment(db, device_id):
+    return db.execute(
+        "SELECT * FROM copisa_equipment WHERE id = ?", (device_id,)
+    ).fetchone()
+
+
+def insert_copisa_equipment(db, values):
+    cursor = db.execute(
+        """
+        INSERT INTO copisa_equipment
+            (brand, model, ip_address, toner, location, copisa_id,
+             connection_type, serial_number, status, port)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            values["brand"],
+            values["model"],
+            values["ip_address"],
+            values["toner"],
+            values["location"],
+            values["copisa_id"],
+            values["connection_type"],
+            values["serial_number"],
+            values["status"],
+            values["port"],
+        ),
+    )
+    return cursor.lastrowid
+
+
+def update_copisa_equipment(db, device_id, values):
+    db.execute(
+        """
+        UPDATE copisa_equipment
+        SET brand = ?, model = ?, ip_address = ?, toner = ?, location = ?,
+            copisa_id = ?, connection_type = ?, serial_number = ?, status = ?,
+            port = ?
+        WHERE id = ?
+        """,
+        (
+            values["brand"],
+            values["model"],
+            values["ip_address"],
+            values["toner"],
+            values["location"],
+            values["copisa_id"],
+            values["connection_type"],
+            values["serial_number"],
+            values["status"],
+            values["port"],
+            device_id,
+        ),
+    )
+
+
+def delete_copisa_equipment(db, device_id):
+    db.execute("DELETE FROM copisa_equipment WHERE id = ?", (device_id,))
 
 
 # Exportación y descarga de archivos

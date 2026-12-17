@@ -6,6 +6,7 @@ import uuid
 from datetime import date
 from io import BytesIO
 from pathlib import Path
+from unittest.mock import patch
 
 
 # Las pruebas usan una base temporal y nunca modifican el inventario real.
@@ -441,7 +442,10 @@ class InventoryFlowTests(unittest.TestCase):
         self.assertEqual(self.login("standard", "secure-password-2").status_code, 302)
         self.assertEqual(self.client.get("/usuarios").status_code, 200)
         self.assertNotIn(b"Administrador: todos los permisos", self.client.get("/usuarios").data)
-        self.assertEqual(self.client.get("/administracion").status_code, 403)
+        administration = self.client.get("/administracion")
+        self.assertEqual(administration.status_code, 200)
+        self.assertIn(b"Administrar usuarios", administration.data)
+        self.assertNotIn(b"Administrar \xc3\xa1reas", administration.data)
         standard_equipment = {
             "model": "Modelo Y",
             "equipment_type": "Laptop",
@@ -463,6 +467,7 @@ class InventoryFlowTests(unittest.TestCase):
             "purchase_order_file": (BytesIO(b"%PDF-1.4 order"), "orden-estandar.pdf"),
         }
         self.assertEqual(self.post("/equipos/nuevo", standard_equipment).status_code, 302)
+
         response = self.post(
             "/equipos/1/editar",
             {
@@ -555,6 +560,129 @@ class InventoryFlowTests(unittest.TestCase):
             ).fetchone()
         self.assertIsNone(deleted_movement["equipment_id"])
         self.assertEqual(deleted_movement["username"], "admin")
+
+    def test_kyocera_toner_model_parsing(self):
+        color_model = """
+        _pp.ColorOrMono = 'color';
+        _pp.Renaming.push(parseInt('52',10));
+        _pp.Renaming.push(parseInt('46', 10));
+        _pp.Renaming.push(parseInt('78', 10));
+        _pp.Renaming.push(parseInt('81', 10));
+        """
+        self.assertEqual(
+            inventory.parse_kyocera_toner_model(color_model),
+            {
+                "levels": [
+                    {"name": "Negro", "percent": 52},
+                    {"name": "Cian", "percent": 46},
+                    {"name": "Magenta", "percent": 78},
+                    {"name": "Amarillo", "percent": 81},
+                ],
+                "error": None,
+            },
+        )
+
+        mono_model = """
+        _pp.ColorOrMono = 'mono';
+        _pp.Renaming.push(parseInt('37',10));
+        _pp.Renaming.push(parseInt('', 10));
+        """
+        self.assertEqual(
+            inventory.parse_kyocera_toner_model(mono_model),
+            {"levels": [{"name": "Negro", "percent": 37}], "error": None},
+        )
+        self.assertIsNotNone(
+            inventory.parse_kyocera_toner_model("_pp.ColorOrMono = 'unknown';")["error"]
+        )
+        self.assertEqual(
+            inventory.read_printer_toner("192.0.2.1")["levels"], []
+        )
+
+    def test_copisa_inventory_and_printer_status_view(self):
+        self.client.get("/setup")
+        self.post(
+            "/setup",
+            {
+                "username": "admin",
+                "email": "admin@example.com",
+                "password": "secure-password-1",
+            },
+        )
+        self.assertEqual(self.login("admin", "secure-password-1").status_code, 302)
+        administration = self.client.get("/administracion")
+        self.assertIn(b"Administrar usuarios", administration.data)
+        self.assertIn(b"Inventario COPISA", administration.data)
+        home_page = self.client.get("/")
+        self.assertNotIn(b'class="nav-link" href="/usuarios"', home_page.data)
+        copisa_page = self.client.get("/proveedores/copisa")
+        self.assertEqual(copisa_page.status_code, 200)
+        self.assertIn(b'placeholder="10.1.102.244"', copisa_page.data)
+
+        device = {
+            "brand": "Kyocera",
+            "model": "ECOSYS M5526cdw",
+            "ip_address": "10.1.102.244",
+            "toner": "80 %",
+            "location": "Recepción",
+            "copisa_id": "COP-001",
+            "connection_type": "Ethernet",
+            "serial_number": "KY-001",
+            "status": "Activo",
+            "port": "9100",
+        }
+        self.assertEqual(self.post("/proveedores/copisa", device).status_code, 302)
+        live_toner = {
+            "levels": [
+                {"name": "Negro", "percent": 52},
+                {"name": "Cian", "percent": 46},
+                {"name": "Magenta", "percent": 78},
+                {"name": "Amarillo", "percent": 81},
+            ],
+            "error": None,
+        }
+        with patch.object(inventory, "read_printer_toner", return_value=live_toner):
+            response = self.client.get("/proveedores/copisa")
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(b"Estado de t\xc3\xb3ner en vivo", response.data)
+        self.assertIn(b"http://10.1.102.244/", response.data)
+        self.assertIn(b"ECOSYS M5526cdw", response.data)
+        self.assertIn(b"52%", response.data)
+        self.assertIn(b"46%", response.data)
+        with inventory.app.app_context():
+            saved = inventory.queries.get_copisa_equipment(inventory.get_db(), 1)
+            self.assertEqual(saved["port"], 9100)
+
+        with patch.object(inventory, "read_printer_toner", return_value=live_toner):
+            edit_page = self.client.get("/proveedores/copisa/1/editar")
+        self.assertEqual(edit_page.status_code, 200)
+        self.assertIn(b'value="COP-001"', edit_page.data)
+        updated = dict(device, location="Archivo")
+        self.assertEqual(
+            self.post("/proveedores/copisa/1/editar", updated).status_code, 302
+        )
+        with inventory.app.app_context():
+            saved = inventory.queries.get_copisa_equipment(inventory.get_db(), 1)
+            self.assertEqual(saved["location"], "Archivo")
+
+        invalid_ip = dict(device, copisa_id="COP-002", ip_address="not-an-ip")
+        self.assertEqual(self.post("/proveedores/copisa", invalid_ip).status_code, 302)
+        invalid_port = dict(device, copisa_id="COP-003", port="65536")
+        self.assertEqual(self.post("/proveedores/copisa", invalid_port).status_code, 302)
+        with inventory.app.app_context():
+            count = inventory.get_db().execute(
+                "SELECT COUNT(*) FROM copisa_equipment"
+            ).fetchone()[0]
+        self.assertEqual(count, 1)
+
+        self.assertEqual(
+            self.post("/proveedores/copisa/1/eliminar", {}).status_code, 302
+        )
+        self.assertEqual(self.client.get("/proveedores/copisa").status_code, 200)
+        with inventory.app.app_context():
+            count = inventory.get_db().execute(
+                "SELECT COUNT(*) FROM copisa_equipment"
+            ).fetchone()[0]
+        self.assertEqual(count, 0)
 
     def test_maintenance_orders_include_inactive_equipment_and_persist_details(self):
         self.client.get("/setup")

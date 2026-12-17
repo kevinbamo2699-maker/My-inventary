@@ -21,13 +21,20 @@
       </button>
       <div class="collapse navbar-collapse" id="mainNav">
         <div class="navbar-nav me-auto">
-          <a class="nav-link" href="{{ url_for('index') }}">Equipos</a>
-          <a class="nav-link" href="{{ url_for('maintenance') }}">Mantenimiento</a>
-          {% if g.user.role in ['admin', 'standard'] %}
-          <a class="nav-link" href="{{ url_for('movement_history') }}">Historial</a>
-          <a class="nav-link" href="{{ url_for('users') }}">Usuarios</a>
-          {% endif %}
+          <div class="nav-item dropdown">
+            <a class="nav-link dropdown-toggle" href="#" role="button" data-bs-toggle="dropdown" aria-expanded="false">Hospitalario</a>
+            <ul class="dropdown-menu">
+              <li><a class="dropdown-item" href="{{ url_for('index') }}">Equipos</a></li>
+              <li><a class="dropdown-item" href="{{ url_for('maintenance') }}">Mantenimiento</a></li>
+              {% if g.user.role in ['admin', 'standard'] %}
+              <li><a class="dropdown-item" href="{{ url_for('movement_history') }}">Historial</a></li>
+              {% endif %}
+            </ul>
+          </div>
           {% if g.user.role == 'admin' %}
+          <a class="nav-link" href="{{ url_for('copisa_inventory') }}">Proveedores</a>
+          {% endif %}
+          {% if g.user.role in ['admin', 'standard'] %}
           <a class="nav-link" href="{{ url_for('administration') }}">Administración</a>
           {% endif %}
         </div>
