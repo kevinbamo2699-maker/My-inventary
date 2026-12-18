@@ -1,0 +1,164 @@
+{% extends "base.html" %}
+{% block title %}Proveedores COPISA · Inventario Marina{% endblock %}
+{% block content %}
+<div class="page-heading">
+  <div>
+    <div class="eyebrow">Inventario de proveedor</div>
+    <h1 class="h2 mb-1">COPISA</h1>
+    <p class="text-secondary mb-0">Administra equipos y consulta los porcentajes de tóner publicados por las impresoras.</p>
+  </div>
+</div>
+
+<div class="row g-4">
+  <div class="col-xl-4">
+    <form class="form-card" method="post">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <h2 class="h5 mb-3">{{ 'Editar equipo COPISA' if item else 'Agregar equipo COPISA' }}</h2>
+      <div class="row g-3">
+        <div class="col-sm-6">
+          <label class="form-label" for="brand">Marca</label>
+          <input class="form-control" id="brand" name="brand" maxlength="100" value="{{ item.brand if item else '' }}" required>
+        </div>
+        <div class="col-sm-6">
+          <label class="form-label" for="model">Modelo</label>
+          <input class="form-control" id="model" name="model" maxlength="120" value="{{ item.model if item else '' }}" required>
+        </div>
+        <div class="col-sm-6">
+          <label class="form-label" for="ip_address">IP</label>
+          <input class="form-control" id="ip_address" name="ip_address" type="text" inputmode="url" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="10.1.102.244" value="{{ item.ip_address if item else '' }}" required>
+        </div>
+        <div class="col-sm-6">
+          <label class="form-label" for="toner">Tóner (referencia opcional)</label>
+          <input class="form-control" id="toner" name="toner" maxlength="100" value="{{ item.toner if item else '' }}" placeholder="Ej. 80 %">
+          <div class="form-text">Los porcentajes actuales se consultan automáticamente en la vista de estado.</div>
+        </div>
+        <div class="col-sm-6">
+          <label class="form-label" for="location">Ubicación</label>
+          <input class="form-control" id="location" name="location" maxlength="120" value="{{ item.location if item else '' }}" required>
+        </div>
+        <div class="col-sm-6">
+          <label class="form-label" for="copisa_id">ID COPISA</label>
+          <input class="form-control" id="copisa_id" name="copisa_id" maxlength="80" value="{{ item.copisa_id if item else '' }}" required>
+        </div>
+        <div class="col-sm-6">
+          <label class="form-label" for="connection_type">Tipo de conexión</label>
+          <input class="form-control" id="connection_type" name="connection_type" maxlength="80" value="{{ item.connection_type if item else '' }}" placeholder="Ej. Ethernet" required>
+        </div>
+        <div class="col-sm-6">
+          <label class="form-label" for="serial_number">Número de serie</label>
+          <input class="form-control" id="serial_number" name="serial_number" maxlength="120" value="{{ item.serial_number if item else '' }}" required>
+        </div>
+        <div class="col-sm-6">
+          <label class="form-label" for="status">Estatus</label>
+          <select class="form-select" id="status" name="status" required>
+            <option value="">Selecciona un estatus</option>
+            {% for status in statuses %}
+            <option value="{{ status }}" {% if item and item.status == status %}selected{% endif %}>{{ status }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="col-sm-6">
+          <label class="form-label" for="port">Puerto</label>
+          <input class="form-control" id="port" name="port" type="number" min="1" max="65535" value="{{ item.port if item else '' }}" required>
+        </div>
+      </div>
+      <div class="d-flex gap-2 mt-3">
+        <button class="btn btn-primary" type="submit">{{ 'Guardar cambios' if item else 'Agregar equipo' }}</button>
+        {% if item %}<a class="btn btn-outline-secondary" href="{{ url_for('copisa_inventory') }}">Cancelar</a>{% endif %}
+      </div>
+    </form>
+  </div>
+
+  <div class="col-xl-8">
+    {% if devices %}
+    <section class="mb-4" aria-labelledby="toner-heading">
+      <div class="d-flex flex-wrap justify-content-between align-items-end gap-2 mb-3">
+        <div>
+          <div class="eyebrow">Lectura automática</div>
+          <h2 class="h4 mb-0" id="toner-heading">Estado de tóner en vivo</h2>
+        </div>
+        <span class="small text-secondary">Consulta de solo lectura; no requiere iniciar sesión.</span>
+      </div>
+      <div class="row g-3">
+        {% for device in devices %}
+        {% set toner_status = toner_statuses[device.id] %}
+        <div class="col-lg-6">
+          <section class="dash-list-card h-100" id="toner-device-{{ device.id }}">
+            <div class="d-flex justify-content-between align-items-start gap-2 mb-3">
+              <div>
+                <h3 class="h6 mb-1">{{ device.brand }} {{ device.model }}</h3>
+                <span class="small text-secondary">{{ device.ip_address }}</span>
+              </div>
+              <a class="btn btn-sm btn-outline-primary" href="{{ printer_urls[device.id] }}" target="_blank" rel="noopener noreferrer">Abrir impresora</a>
+            </div>
+            {% if toner_status.error %}
+            <div class="alert alert-warning py-2 small" role="status">{{ toner_status.error }}</div>
+            {% endif %}
+            {% for level in toner_status.levels %}
+            <div class="mb-3">
+              <div class="d-flex justify-content-between small mb-1">
+                <span>{{ level.name }}</span>
+                <strong>{% if level.percent is not none %}{{ level.percent }}%{% else %}Sin lectura{% endif %}</strong>
+              </div>
+              {% if level.percent is not none %}
+              <div class="progress" role="progressbar" aria-label="Tóner {{ level.name }}" aria-valuenow="{{ level.percent }}" aria-valuemin="0" aria-valuemax="100">
+                <div class="progress-bar {% if level.percent <= 10 %}bg-danger{% elif level.percent <= 25 %}bg-warning{% else %}bg-success{% endif %}" style="width: {{ level.percent }}%"></div>
+              </div>
+              {% endif %}
+            </div>
+            {% endfor %}
+          </section>
+        </div>
+        {% endfor %}
+      </div>
+    </section>
+    {% endif %}
+
+    <section class="table-card">
+      <div class="d-flex justify-content-between align-items-center gap-2 p-3">
+        <h2 class="h5 mb-0">Equipos registrados</h2>
+        <span class="badge text-bg-light">{{ devices|length }} equipo(s)</span>
+      </div>
+      {% if devices %}
+      <div class="table-responsive"><table class="table align-middle mb-0">
+        <thead><tr><th>Marca</th><th>Modelo</th><th>IP</th><th>Tóner (en vivo)</th><th>Ubicación</th><th>ID COPISA</th><th>Tipo conexión</th><th>Número de serie</th><th>Estatus</th><th>Puerto</th><th>Acciones</th></tr></thead>
+        <tbody>
+          {% for device in devices %}
+          {% set toner_status = toner_statuses[device.id] %}
+          <tr>
+            <td>{{ device.brand }}</td>
+            <td>{{ device.model }}</td>
+            <td><a href="#toner-device-{{ device.id }}">{{ device.ip_address }}</a></td>
+            <td>
+              {% if toner_status.levels %}
+                {% for level in toner_status.levels %}
+                <span class="d-block small">{{ level.name }}: {% if level.percent is not none %}{{ level.percent }}%{% else %}Sin lectura{% endif %}</span>
+                {% endfor %}
+              {% else %}
+                <span class="small text-secondary">{{ device.toner or 'Sin lectura' }}</span>
+              {% endif %}
+            </td>
+            <td>{{ device.location }}</td>
+            <td>{{ device.copisa_id }}</td>
+            <td>{{ device.connection_type }}</td>
+            <td>{{ device.serial_number }}</td>
+            <td><span class="status-badge {% if device.status != 'Activo' %}status-baja{% endif %}">{{ device.status }}</span></td>
+            <td>{{ device.port }}</td>
+            <td class="text-nowrap">
+              <a class="btn btn-sm btn-outline-primary" href="{{ url_for('copisa_equipment_edit', device_id=device.id) }}">Editar</a>
+              <form class="d-inline" method="post" action="{{ url_for('copisa_equipment_delete', device_id=device.id) }}" onsubmit="return confirm('¿Eliminar este equipo COPISA?');">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <button class="btn btn-sm btn-outline-danger" type="submit">Eliminar</button>
+              </form>
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table></div>
+      {% else %}
+      <div class="empty-state"><p class="text-secondary mb-0">Todavía no hay equipos COPISA registrados.</p></div>
+      {% endif %}
+    </section>
+  </div>
+</div>
+{% endblock %}
