@@ -99,6 +99,18 @@
       <div class="row g-3">
         <div class="col-md-6"><label class="form-label" for="technician_name">Técnico de soporte</label><input class="form-control" id="technician_name" value="{{ order.technician_name if order else g.user.username }}" readonly></div>
         <div class="col-md-6"><label class="form-label" for="received_by">Nombre de quien recibió el equipo *</label><input class="form-control" id="received_by" name="received_by" value="{{ form_values.get('received_by') if form_values else (order.received_by if order else '') }}" required></div>
+        <div class="col-12">
+          <label class="form-label">Firma de quien recibió el equipo</label>
+          <div class="border rounded p-2 bg-white">
+            <canvas id="received-signature-pad" height="180" aria-label="Área para dibujar la firma" style="width: 100%; max-width: 680px; height: 180px; touch-action: none;"></canvas>
+          </div>
+          <input type="hidden" id="received_signature" name="received_signature" value="{{ form_values.get('received_signature') if form_values else (order.received_signature if order else '') }}">
+          <div class="d-flex gap-2 mt-2">
+            <button class="btn btn-sm btn-outline-primary" id="edit-signature" type="button">Editar firma</button>
+            <button class="btn btn-sm btn-outline-danger" id="clear-signature" type="button">Borrar firma</button>
+          </div>
+          <div class="form-text">Dibuja con el mouse, lápiz o dedo. Usa “Editar firma” para comenzar de nuevo.</div>
+        </div>
       </div>
     </section>
 
