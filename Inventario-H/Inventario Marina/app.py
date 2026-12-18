@@ -405,6 +405,7 @@ def read_service_order_form(item):
     equipment_conditions = request.form.getlist("equipment_condition")
     recommendations = request.form.get("recommendations", "").strip()
     received_by = request.form.get("received_by", "").strip()
+    received_signature = request.form.get("received_signature", "").strip()
 
     try:
         start = date.fromisoformat(start_date)
@@ -465,6 +466,7 @@ def read_service_order_form(item):
         "technician_user_id": g.user["id"],
         "technician_name": g.user["username"],
         "received_by": received_by,
+        "received_signature": received_signature,
         "materials": materials,
     }
 
@@ -711,6 +713,7 @@ def build_service_orders_workbook(db, orders):
 
 
 def build_service_orders_pdf(db, orders):
+    import base64
     from xml.sax.saxutils import escape
 
     from reportlab.lib import colors
@@ -718,6 +721,8 @@ def build_service_orders_pdf(db, orders):
     from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
     from reportlab.lib.units import cm
     from reportlab.platypus import (
+        Image,
+        PageBreak,
         Paragraph,
         SimpleDocTemplate,
         Spacer,
@@ -751,125 +756,201 @@ def build_service_orders_pdf(db, orders):
     def text(value):
         return escape(str(value or "—"))
 
+    word_label_style = ParagraphStyle(
+        "WordLabel",
+        parent=styles["Normal"],
+        fontName="Helvetica-Bold",
+        fontSize=8,
+        leading=9,
+    )
+    word_value_style = ParagraphStyle(
+        "WordValue",
+        parent=styles["Normal"],
+        fontSize=8,
+        leading=9,
+    )
+    section_style = ParagraphStyle(
+        "WordSection",
+        parent=styles["Normal"],
+        fontName="Helvetica-Bold",
+        fontSize=9,
+        alignment=1,
+        leading=10,
+    )
+
+    def word_field(label, value):
+        return Paragraph(f"<b>{text(label)}</b> {text(value)}", word_value_style)
+
+    def word_table(rows, col_widths, style=None):
+        table = Table(rows, colWidths=col_widths)
+        commands = [
+            ("VALIGN", (0, 0), (-1, -1), "TOP"),
+            ("LEFTPADDING", (0, 0), (-1, -1), 3),
+            ("RIGHTPADDING", (0, 0), (-1, -1), 3),
+            ("TOPPADDING", (0, 0), (-1, -1), 2),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 2),
+        ]
+        if style:
+            commands.extend(style)
+        table.setStyle(TableStyle(commands))
+        return table
+
+    def section_heading(name):
+        table = Table([[Paragraph(name, section_style)]], colWidths=[16.5 * cm])
+        table.setStyle(TableStyle([
+            ("BOX", (0, 0), (-1, -1), 0.5, colors.black),
+            ("TOPPADDING", (0, 0), (-1, -1), 2),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 2),
+        ]))
+        return table
+
     def detail_flowables(order):
-        fields = [
-            ("Folio", order["folio"]),
-            ("Equipo", f"{order['equipment_name']} ({order['serial_number']})"),
-            ("Tipo de equipo", order["equipment_type"]),
-            ("Área asignada", order["area_name"]),
-            ("Fechas", f"{order['start_date']} a {order['end_date']} ({order['duration_days']} día(s))"),
-            ("Prioridad", order["priority"]),
-            ("Tipo de servicio", order["service_types"].replace("\n", ", ")),
-            ("Estatus", order["status"]),
-            ("Técnico", order["technician_name"]),
-            ("Recibido por", order["received_by"]),
-            ("Falla reportada", order["reported_failure"]),
-            ("Diagnóstico", order["diagnosis"]),
-            ("Condición", order["equipment_condition"]),
-            ("Recomendaciones", order["recommendations"]),
-            ("Materiales", service_order_materials_text(db, order["id"])),
+        flowables = []
+        logo_path = Path(app.static_folder) / "hospital-joya-word.jpg"
+        if not logo_path.exists():
+            logo_path = Path(app.static_folder) / "logohjm.png"
+        header_left = Image(str(logo_path), width=3.2 * cm, height=1.9 * cm) if logo_path.exists() else ""
+        header_title = Paragraph("ORDEN DE SERVICIO", ParagraphStyle(
+            "WordTitle", parent=styles["Heading1"], fontName="Helvetica-Bold",
+            fontSize=22, alignment=1, leading=24,
+        ))
+        header = Table([[header_left, header_title]], colWidths=[3.8 * cm, 12.7 * cm])
+        header.setStyle(TableStyle([
+            ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+            ("LEFTPADDING", (0, 0), (-1, -1), 0),
+            ("RIGHTPADDING", (0, 0), (-1, -1), 0),
+        ]))
+        flowables.extend([header, Spacer(1, 0.12 * cm), section_heading("DATOS DEL EQUIPO")])
+
+        equipment_rows = [
+            [word_field("Equipo:", order["equipment_name"]), "", word_field("Folio:", order["folio"])],
+            [word_field("Marca:", order["brand"]), "", word_field("Fecha de Inicio:", order["start_date"])],
+            [word_field("Modelo:", order["model"]), "", word_field("Fecha de Término:", order["end_date"])],
+            [word_field("No. de Serie:", order["serial_number"]), "", word_field("Tiempo (hrs/min):", f"{order['duration_days']} día(s)")],
+            [word_field("No. del Inventario:", ""), "", word_field("Prioridad:", f"{order['priority']}")],
+            [word_field("Ubicación:", order["area_name"]), "", ""],
         ]
-        rows = [
-            [
-                Paragraph(text(label), label_style),
-                Paragraph(text(value), value_style),
-            ]
-            for label, value in fields
+        equipment_table = word_table(equipment_rows, [5.8 * cm, 0.7 * cm, 10.0 * cm])
+        equipment_table.setStyle(TableStyle([
+            ("LINEBELOW", (0, 0), (1, -1), 0.3, colors.grey),
+            ("LINEBELOW", (2, 0), (2, 4), 0.3, colors.grey),
+            ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+        ]))
+        flowables.append(equipment_table)
+
+        types = (order["service_types"] or "").lower()
+        selected = lambda needle: "[X]" if needle in types else "[ ]"
+        preventive = selected("preventivo")
+        corrective = selected("correctivo")
+        revision = "[X]" if "diagnóstico" in types or "limpieza" in types else "[ ]"
+        installation = "[X]" if "instalación" in types or "configuración" in types else "[ ]"
+        other = selected("otros")
+        service_rows = [
+            [Paragraph("Tipo de Servicio:", word_label_style), Paragraph(f"{preventive} Mantenimiento Preventivo", word_value_style), Paragraph(f"{revision} Revisión", word_value_style)],
+            ["", Paragraph(f"{corrective} Mantenimiento Correctivo", word_value_style), Paragraph(f"{other} Otro:", word_value_style)],
+            ["", "", Paragraph(f"{installation} Instalación", word_value_style)],
         ]
-        table = Table(rows, colWidths=[4.2 * cm, 13.3 * cm])
-        table.setStyle(
-            TableStyle(
-                [
-                    ("BACKGROUND", (0, 0), (0, -1), colors.HexColor("#f4fafc")),
-                    ("BOX", (0, 0), (-1, -1), 0.4, colors.HexColor("#032e41")),
-                    ("INNERGRID", (0, 0), (-1, -1), 0.3, colors.HexColor("#dbe8ee")),
-                    ("VALIGN", (0, 0), (-1, -1), "TOP"),
-                    ("LEFTPADDING", (0, 0), (-1, -1), 6),
-                    ("RIGHTPADDING", (0, 0), (-1, -1), 6),
-                    ("TOPPADDING", (0, 0), (-1, -1), 5),
-                    ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
-                ]
-            )
-        )
-        return [
-            Paragraph(f"Orden de servicio {text(order['folio'])}", title_style),
-            table,
+        flowables.extend([Spacer(1, 0.08 * cm), word_table(service_rows, [3.8 * cm, 6.4 * cm, 6.3 * cm])])
+
+        flowables.extend([
+            Spacer(1, 0.08 * cm),
+            Paragraph(f"<b>Situación Reportada:</b> {text(order['reported_failure'])}", word_value_style),
+            Spacer(1, 0.05 * cm),
+            Paragraph(f"<b>Situación Detectada:</b> {text(order['diagnosis'])}", word_value_style),
+            Spacer(1, 0.08 * cm),
+            Paragraph("<b>Descripción del Servicio realizado:</b>", word_label_style),
+            Paragraph(text(order["diagnosis"]), word_value_style),
+            Spacer(1, 0.08 * cm),
+        ])
+        condition = order["equipment_condition"] or ""
+        state_rows = [[
+            Paragraph("Estado Final:", word_label_style),
+            Paragraph(f"{'[X]' if condition == 'Operativo' else '[ ]'} Operativo", word_value_style),
+            Paragraph(f"{'[X]' if condition == 'Con limitaciones' else '[ ]'} Con Fallas", word_value_style),
+            Paragraph(f"{'[X]' if condition == 'Fuera de servicio' else '[ ]'} Fuera de Servicio", word_value_style),
+        ]]
+        flowables.append(word_table(state_rows, [3.0 * cm, 4.16 * cm, 4.16 * cm, 5.18 * cm]))
+        flowables.extend([
+            Spacer(1, 0.08 * cm),
+            Paragraph(f"<b>Recomendaciones al Usuario:</b> {text(order['recommendations'])}", word_value_style),
+            Spacer(1, 0.08 * cm),
+            section_heading("REFACCIONES, MATERIAL, INSUMOS, ACCESORIOS UTILIZADOS"),
+        ])
+
+        materials = queries.list_service_order_materials(db, order["id"])
+        material_rows = [[
+            Paragraph("<b>Cantidad</b>", word_value_style),
+            Paragraph("<b>Descripción</b>", word_value_style),
+            Paragraph("<b>Cantidad</b>", word_value_style),
+            Paragraph("<b>Descripción</b>", word_value_style),
+            Paragraph("<b>Cantidad</b>", word_value_style),
+            Paragraph("<b>Descripción</b>", word_value_style),
+        ]]
+        for start in range(0, max(len(materials), 1), 3):
+            row = []
+            for material_index in range(start, start + 3):
+                if material_index < len(materials):
+                    row.extend([Paragraph(text(materials[material_index]["quantity"]), word_value_style),
+                                Paragraph(text(materials[material_index]["description"]), word_value_style)])
+                else:
+                    row.extend([Paragraph("", word_value_style), Paragraph("", word_value_style)])
+            material_rows.append(row)
+        material_table = word_table(material_rows, [1.1 * cm, 4.4 * cm, 1.1 * cm, 4.4 * cm, 1.1 * cm, 4.4 * cm])
+        material_table.setStyle(TableStyle([
+            ("GRID", (0, 0), (-1, -1), 0.4, colors.black),
+            ("VALIGN", (0, 0), (-1, -1), "TOP"),
+        ]))
+        flowables.append(material_table)
+
+        received_signature = order["received_signature"] if "received_signature" in order.keys() else ""
+        received_cell = [Paragraph(text(order["received_by"]), word_value_style)]
+        if received_signature.startswith("data:image"):
+            try:
+                encoded = received_signature.split(",", 1)[1]
+                received_cell.append(Image(BytesIO(base64.b64decode(encoded)), width=5.0 * cm, height=1.5 * cm))
+            except (ValueError, base64.binascii.Error):
+                pass
+        signatures = [
+            [Paragraph("<b>Realizó</b><br/><font size='7'>(Nombre y Firma)</font>", word_value_style),
+             Paragraph("<b>Recibió</b><br/><font size='7'>(Nombre y Firma del Responsable de Área)</font>", word_value_style)],
+            [Paragraph(text(order["technician_name"]), word_value_style),
+             received_cell],
         ]
+        signature_table = word_table(signatures, [8.25 * cm, 8.25 * cm])
+        signature_table.setStyle(TableStyle([
+            ("LINEABOVE", (0, 1), (-1, 1), 0.5, colors.black),
+            ("VALIGN", (0, 0), (-1, -1), "TOP"),
+            ("TOPPADDING", (0, 0), (-1, -1), 4),
+        ]))
+        flowables.extend([Spacer(1, 0.15 * cm), signature_table])
+        return flowables
 
     if len(orders) == 1:
         document = SimpleDocTemplate(
             output,
             pagesize=letter,
             title="Orden de servicio",
-            leftMargin=1.5 * cm,
-            rightMargin=1.5 * cm,
-            topMargin=1.4 * cm,
-            bottomMargin=1.4 * cm,
+            leftMargin=2.54 * cm,
+            rightMargin=2.54 * cm,
+            topMargin=2.54 * cm,
+            bottomMargin=2.54 * cm,
         )
         document.build(detail_flowables(orders[0]))
     else:
         document = SimpleDocTemplate(
             output,
-            pagesize=landscape(letter),
+            pagesize=letter,
             title="Órdenes de servicio",
-            leftMargin=1.2 * cm,
-            rightMargin=1.2 * cm,
-            topMargin=1.2 * cm,
-            bottomMargin=1.2 * cm,
+            leftMargin=2.54 * cm,
+            rightMargin=2.54 * cm,
+            topMargin=2.54 * cm,
+            bottomMargin=2.54 * cm,
         )
-        header = [
-            Paragraph("<b>Folio</b>", label_style),
-            Paragraph("<b>Equipo</b>", label_style),
-            Paragraph("<b>Área</b>", label_style),
-            Paragraph("<b>Fechas</b>", label_style),
-            Paragraph("<b>Prioridad</b>", label_style),
-            Paragraph("<b>Servicio</b>", label_style),
-            Paragraph("<b>Estatus</b>", label_style),
-        ]
-        body = [header]
-        for order in orders:
-            body.append(
-                [
-                    Paragraph(text(order["folio"]), value_style),
-                    Paragraph(text(order["equipment_name"]), value_style),
-                    Paragraph(text(order["area_name"]), value_style),
-                    Paragraph(
-                        text(f"{order['start_date']} a {order['end_date']}"),
-                        value_style,
-                    ),
-                    Paragraph(text(order["priority"]), value_style),
-                    Paragraph(
-                        text(order["service_types"].replace("\n", ", ")),
-                        value_style,
-                    ),
-                    Paragraph(text(order["status"]), value_style),
-                ]
-            )
-        table = Table(
-            body,
-            colWidths=[3.4 * cm, 4.2 * cm, 3.4 * cm, 4.3 * cm, 2.2 * cm, 5.4 * cm, 2.4 * cm],
-            repeatRows=1,
-        )
-        table.setStyle(
-            TableStyle(
-                [
-                    ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#f4fafc")),
-                    ("BOX", (0, 0), (-1, -1), 0.4, colors.HexColor("#032e41")),
-                    ("INNERGRID", (0, 0), (-1, -1), 0.3, colors.HexColor("#dbe8ee")),
-                    ("VALIGN", (0, 0), (-1, -1), "TOP"),
-                    ("LEFTPADDING", (0, 0), (-1, -1), 4),
-                    ("RIGHTPADDING", (0, 0), (-1, -1), 4),
-                    ("TOPPADDING", (0, 0), (-1, -1), 4),
-                    ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
-                ]
-            )
-        )
-        stories = [
-            Paragraph("Órdenes de servicio", title_style),
-            Paragraph(f"{len(orders)} registro(s) exportado(s).", value_style),
-            Spacer(1, 0.3 * cm),
-            table,
-        ]
+        stories = []
+        for index, order in enumerate(orders):
+            stories.extend(detail_flowables(order))
+            if index < len(orders) - 1:
+                stories.append(PageBreak())
         document.build(stories)
     output.seek(0)
     return output
