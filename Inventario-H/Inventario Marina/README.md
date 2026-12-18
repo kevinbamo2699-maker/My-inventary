@@ -21,6 +21,14 @@ python app.py
 
 Abre `http://127.0.0.1:5000`. La primera vez, la página de configuración permite crear la cuenta administradora. Después, registra primero las áreas y los proveedores para poder dar de alta equipos.
 
+## Acceso desde la red local
+
+Ejecuta `python app.py` desde la carpeta del proyecto. La aplicación escucha en todas las interfaces y usa el puerto `5000` mediante el servidor WSGI Waitress.
+
+Consulta la dirección IPv4 de la computadora con `ipconfig` y abre `http://DIRECCION_IP:5000` desde otro dispositivo de la misma red. Es necesario permitir el puerto TCP 5000 en el Firewall de Windows y mantener ambos dispositivos en una red que permita comunicación entre equipos.
+
+La clave de sesión se guarda de forma persistente en `.flask_secret_key` si no se define `SECRET_KEY` en el entorno. No subas ese archivo al repositorio.
+
 ## Organización del código
 
 - `app.py`: configuración de Flask, rutas y funciones que validan y coordinan cada operación.

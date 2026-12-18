@@ -60,7 +60,15 @@ EQUIPMENT_CONDITIONS = ("Operativo", "Con limitaciones", "Fuera de servicio")
 MIN_PASSWORD_LENGTH = 8
 
 app = Flask(__name__)
-app.config["SECRET_KEY"] = os.environ.get("SECRET_KEY") or secrets.token_hex(32)
+secret_key = os.environ.get("SECRET_KEY", "").strip()
+if not secret_key:
+    secret_key_path = BASE_DIR / ".flask_secret_key"
+    try:
+        secret_key = secret_key_path.read_text(encoding="utf-8").strip()
+    except FileNotFoundError:
+        secret_key = secrets.token_hex(32)
+        secret_key_path.write_text(secret_key + "\n", encoding="utf-8")
+app.config["SECRET_KEY"] = secret_key
 app.config["MAX_CONTENT_LENGTH"] = 10 * 1024 * 1024
 app.config["UPLOAD_FOLDER"] = UPLOAD_FOLDER
 
@@ -1960,4 +1968,9 @@ def not_found(_error):
 initialize_database()
 
 if __name__ == "__main__":
-    app.run(debug=os.environ.get("FLASK_DEBUG") == "1")
+    try:
+        from waitress import serve
+    except ImportError:
+        app.run(host="0.0.0.0", port=5000, debug=False)
+    else:
+        serve(app, host="0.0.0.0", port=5000)

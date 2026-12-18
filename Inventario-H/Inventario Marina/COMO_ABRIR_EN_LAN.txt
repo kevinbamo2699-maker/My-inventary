@@ -1,0 +1,175 @@
+MY-INVENTARY / INVENTARIO MARINA - ACCESO EN RED LOCAL
+
+FECHA DE CONFIGURACION
+=====================
+Configurado para acceso desde otros dispositivos de la misma red local.
+
+
+UBICACION DEL PROYECTO
+=====================
+El proyecto se encuentra en:
+
+C:\Users\soporte.pv\Documents\My-inventary\Inventario-H\Inventario Marina
+
+Archivos principales:
+- app.py: aplicación Flask y inicio del servidor.
+- inventario.db: base de datos SQLite.
+- requirements.txt: dependencias de Python.
+- .flask_secret_key: clave persistente de sesiones (archivo privado).
+- static\: archivos CSS, JavaScript e imágenes.
+- templates\: páginas HTML.
+
+La aplicación está ejecutándose actualmente en la computadora anfitriona desde esa carpeta.
+
+
+DIRECCION Y PUERTOS
+==================
+Puerto de la aplicación: 5000/TCP
+Dirección IPv4 utilizada actualmente: 10.1.102.56
+
+URL desde otro dispositivo de la misma red:
+http://10.1.102.56:5000
+
+URL desde esta computadora:
+http://127.0.0.1:5000
+
+La dirección 10.1.102.56 puede cambiar si Windows obtiene otra IP por DHCP. Si deja de funcionar, ejecuta "ipconfig" y usa la IPv4 actual de la conexión Ethernet o Wi-Fi.
+
+
+ESTADO ACTUAL DEL SERVIDOR
+==========================
+Al realizar esta configuración se confirmó que el puerto 5000 está escuchando en todas las interfaces (0.0.0.0) y respondió correctamente por loopback y por la interfaz LAN.
+
+La aplicación también fue probada desde otro dispositivo y respondió 200.
+
+Al documentar esta guía, el proceso relacionado con el servidor es:
+- Lanzador de Windows: py.exe app.py
+- Python servidor: python.exe app.py
+- Puerto: 5000
+
+Los números de proceso (PID) pueden cambiar cada vez que se inicia la aplicación.
+
+
+COMO ABRIR EL PROYECTO
+=====================
+1. Abre PowerShell.
+2. Cambia a la carpeta del proyecto:
+
+   cd "C:\Users\soporte.pv\Documents\My-inventary\Inventario-H\Inventario Marina"
+
+3. Instala o actualiza las dependencias:
+
+   py -m pip install -r requirements.txt
+
+4. Inicia el servidor:
+
+   py app.py
+
+5. Mantén abierta esa ventana de PowerShell. La aplicación debe permanecer ejecutándose mientras otros dispositivos necesiten acceder.
+
+6. Desde otro dispositivo, abre un navegador y entra a:
+
+   http://10.1.102.56:5000
+
+Si la IP cambió, usa la IPv4 actual.
+
+
+COMO CERRAR EL SERVIDOR
+======================
+Opción recomendada:
+1. Ve a la ventana de PowerShell donde está ejecutándose py app.py.
+2. Haz clic en la ventana.
+3. Presiona Ctrl+C.
+4. Confirma que el texto de escucha haya terminado y que la ventana pueda cerrarse.
+
+Si el servidor quedó ejecutándose pero no puedes identificar la ventana:
+
+1. Ejecuta:
+
+   netstat -ano | Select-String ":5000"
+
+2. En la línea "LISTENING" toma el número de PID final.
+3. Ejecuta:
+
+   Stop-Process -Id NUMERO_PID
+
+Ejemplo, si el PID fuera 38580:
+
+   Stop-Process -Id 38580
+
+No uses Stop-Process -Name py o Stop-Process -Name python, porque podría cerrar otros procesos de Python no relacionados.
+
+
+COMO REINICIAR
+=============
+1. Cierra el servidor con Ctrl+C o Stop-Process.
+2. Abre PowerShell.
+3. Ejecuta:
+
+   cd "C:\Users\soporte.pv\Documents\My-inventary\Inventario-H\Inventario Marina"
+   py app.py
+
+
+FIREWALL DE WINDOWS
+===================
+Se creó una regla con el nombre:
+Inventario Marina puerto 5000
+
+La regla permite TCP entrante al puerto 5000.
+
+Para verificarla:
+
+netsh advfirewall firewall show rule name="Inventario Marina puerto 5000"
+
+Si la regla no existe o fue eliminada y PowerShell normal no tiene permisos, abre PowerShell como administrador y ejecuta:
+
+netsh advfirewall firewall add rule name="Inventario Marina puerto 5000" dir=in action=allow protocol=TCP localport=5000 profile=any
+
+
+SERVIDOR Y SEGURIDAD
+====================
+La aplicación usa Waitress, un servidor WSGI adecuado para ejecución dentro de una red local.
+Waitress está definido en requirements.txt.
+
+La aplicación escucha en todas las interfaces (0.0.0.0) y no está restringida a 127.0.0.1.
+La depuración está desactivada.
+
+La clave SECRET_KEY se guarda de forma persistente en:
+C:\Users\soporte.pv\Documents\My-inventary\Inventario-H\Inventario Marina\.flask_secret_key
+
+No compartas ese archivo ni lo subas a repositorios o Git.
+
+Esta configuración usa HTTP, no HTTPS. Se recomienda:
+- Mantener el acceso limitado a la red hospitalaria/LAN.
+- No publicar el puerto 5000 directamente a Internet.
+- Usar una red protegida y evitar redes públicas.
+- Para acceso permanente o producción, configurar HTTPS y un servidor/reverse proxy adecuado.
+
+
+SI OTRO DISPOSITIVO NO PUEDE ENTRAR
+=================================
+1. Confirma que ambos dispositivos estén en la misma red.
+2. Confirma que el servidor sigue abierto en la computadora anfitriona.
+3. Ejecuta en la computadora anfitriona:
+
+   ipconfig
+
+   Usa la IPv4 actual de Ethernet o Wi-Fi.
+
+4. Prueba desde la computadora anfitriona:
+
+   http://127.0.0.1:5000
+   http://LA_IP_ACTUAL:5000
+
+5. Desde otro dispositivo prueba:
+
+   http://LA_IP_ACTUAL:5000
+
+6. Verifica la regla de Firewall.
+
+7. Algunos Wi-Fi activan aislamiento de clientes. En ese caso, los dispositivos no podrán verse entre sí aunque estén en la misma red; el router/AP debe permitir comunicación entre dispositivos o se debe usar otra red.
+
+
+NOTA SOBRE BOOTSTRAP
+====================
+Bootstrap se carga desde CDN. Si la red no tiene salida a Internet, la interfaz puede perder estilos/componentes visuales aunque Flask siga funcionando.
