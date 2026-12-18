@@ -3,8 +3,17 @@
 {% block content %}
 <div class="eyebrow">Configuración</div>
 <h1 class="h2 mb-1">Administración</h1>
-<p class="text-secondary mb-4">Accede a los catálogos que organizan el inventario.</p>
+<p class="text-secondary mb-4">Administra usuarios y accede a los catálogos que organizan el inventario.</p>
 <div class="row g-3">
+  <div class="col-md-6">
+    <section class="form-card h-100">
+      <div class="eyebrow">Perfiles</div>
+      <h2 class="h4">Usuarios</h2>
+      <p class="text-secondary">Crea cuentas, asigna permisos y revisa el historial de usuarios.</p>
+      <a class="btn btn-primary" href="{{ url_for('users') }}">Administrar usuarios</a>
+    </section>
+  </div>
+  {% if g.user.role == 'admin' %}
   <div class="col-md-6">
     <section class="form-card h-100">
       <div class="eyebrow">Catálogo</div>
@@ -16,10 +25,14 @@
   <div class="col-md-6">
     <section class="form-card h-100">
       <div class="eyebrow">Catálogo</div>
-      <h2 class="h4">Proveedores</h2>
-      <p class="text-secondary">Agrega proveedores y consulta sus equipos.</p>
-      <a class="btn btn-primary" href="{{ url_for('providers') }}">Administrar proveedores</a>
+      <h2 class="h4">Catálogo general de proveedores</h2>
+      <p class="text-secondary">Registra proveedores para los equipos hospitalarios. Para capturar IP, usa el inventario COPISA.</p>
+      <div class="d-flex flex-wrap gap-2">
+        <a class="btn btn-primary" href="{{ url_for('providers') }}">Administrar catálogo</a>
+        <a class="btn btn-outline-primary" href="{{ url_for('copisa_inventory') }}">Inventario COPISA</a>
+      </div>
     </section>
   </div>
+  {% endif %}
 </div>
 {% endblock %}
