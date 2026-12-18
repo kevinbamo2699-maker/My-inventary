@@ -113,6 +113,7 @@ def initialize_schema(db):
             technician_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
             technician_name TEXT NOT NULL,
             received_by TEXT NOT NULL,
+            received_signature TEXT NOT NULL DEFAULT '',
             created_at TEXT NOT NULL,
             created_by TEXT NOT NULL DEFAULT 'Desconocido',
             status TEXT NOT NULL DEFAULT 'Activa'
@@ -185,6 +186,10 @@ def initialize_schema(db):
     if "status" not in existing_order_columns:
         db.execute(
             "ALTER TABLE service_orders ADD COLUMN status TEXT NOT NULL DEFAULT 'Activa'"
+        )
+    if "received_signature" not in existing_order_columns:
+        db.execute(
+            "ALTER TABLE service_orders ADD COLUMN received_signature TEXT NOT NULL DEFAULT ''"
         )
 
 
@@ -359,14 +364,14 @@ def insert_service_order(db, values):
              area_name, assigned_to, equipment_status, equipment_name,
              start_date, end_date, duration_days, priority, service_types,
              reported_failure, diagnosis, equipment_condition, recommendations,
-             technician_user_id, technician_name, received_by, created_at,
+             technician_user_id, technician_name, received_by, received_signature, created_at,
              created_by, status)
         VALUES
             (:folio, :equipment_id, :equipment_type, :brand, :model, :serial_number,
              :area_name, :assigned_to, :equipment_status, :equipment_name,
              :start_date, :end_date, :duration_days, :priority, :service_types,
              :reported_failure, :diagnosis, :equipment_condition, :recommendations,
-             :technician_user_id, :technician_name, :received_by, :created_at,
+             :technician_user_id, :technician_name, :received_by, :received_signature, :created_at,
              :created_by, :status)
         """,
         values,
@@ -568,6 +573,7 @@ def update_service_order(db, service_order_id, values):
             service_types=:service_types, reported_failure=:reported_failure,
             diagnosis=:diagnosis, equipment_condition=:equipment_condition,
             recommendations=:recommendations, received_by=:received_by,
+            received_signature=:received_signature,
             technician_user_id=:technician_user_id,
             technician_name=:technician_name
         WHERE id=:id
