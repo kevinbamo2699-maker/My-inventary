@@ -61,7 +61,8 @@ def initialize_schema(db):
             responsiva_file TEXT,
             provider_id INTEGER NOT NULL REFERENCES providers(id),
             assigned_to TEXT NOT NULL DEFAULT '',
-            status TEXT NOT NULL DEFAULT 'Activo'
+            status TEXT NOT NULL DEFAULT 'Activo',
+            retirement_reason TEXT NOT NULL DEFAULT ''
         );
         CREATE TABLE IF NOT EXISTS equipment_movements (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -171,6 +172,7 @@ def initialize_schema(db):
         "operating_system": "TEXT NOT NULL DEFAULT ''",
         "invoice_number": "TEXT NOT NULL DEFAULT ''",
         "responsiva_file": "TEXT",
+        "retirement_reason": "TEXT NOT NULL DEFAULT ''",
     }
     for column, definition in new_columns.items():
         if column not in existing_columns:
@@ -298,12 +300,12 @@ def insert_equipment(db, values):
             (model, equipment_type, brand, ram, disk_space, storage_type,
              processor, generation, operating_system, serial_number, name, area_id,
              warranty_expiration, invoice_number, invoice_file, purchase_order_file,
-             responsiva_file, provider_id, assigned_to, status)
+             responsiva_file, provider_id, assigned_to, status, retirement_reason)
         VALUES
             (:model, :equipment_type, :brand, :ram, :disk_space, :storage_type,
              :processor, :generation, :operating_system, :serial_number, :name, :area_id,
              :warranty_expiration, :invoice_number, :invoice_file, :purchase_order_file,
-             :responsiva_file, :provider_id, :assigned_to, :status)
+             :responsiva_file, :provider_id, :assigned_to, :status, :retirement_reason)
         """,
         values,
     )
@@ -320,7 +322,7 @@ def update_equipment_admin(db, values):
             area_id=:area_id, warranty_expiration=:warranty_expiration,
             invoice_number=:invoice_number, purchase_order_file=:purchase_order_file,
             responsiva_file=:responsiva_file, provider_id=:provider_id,
-            assigned_to=:assigned_to, status=:status
+            assigned_to=:assigned_to, status=:status, retirement_reason=:retirement_reason
         WHERE id=:id
         """,
         values,
@@ -331,7 +333,8 @@ def update_equipment_standard(db, values):
     db.execute(
         """
         UPDATE equipment
-        SET name=:name, area_id=:area_id, assigned_to=:assigned_to, status=:status
+        SET name=:name, area_id=:area_id, assigned_to=:assigned_to, status=:status,
+            retirement_reason=:retirement_reason
         WHERE id=:id
         """,
         values,

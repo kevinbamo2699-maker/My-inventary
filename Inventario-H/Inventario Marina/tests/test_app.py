@@ -105,6 +105,7 @@ class InventoryFlowTests(unittest.TestCase):
                     "processor",
                     "generation",
                     "operating_system",
+                    "retirement_reason",
                 }.issubset(columns)
             )
             self.assertTrue({"email", "is_active"}.issubset(user_columns))
@@ -332,6 +333,17 @@ class InventoryFlowTests(unittest.TestCase):
         self.assertEqual(equipment_form.status_code, 200)
         self.assertIn(b'name="invoice_number"', equipment_form.data)
         self.assertNotIn(b'name="invoice_file"', equipment_form.data)
+        self.assertIn(b'id="equipment_type"', equipment_form.data)
+        self.assertIn(b'LAPTOP', equipment_form.data)
+        self.assertIn(b'ALL IN ONE', equipment_form.data)
+        self.assertIn(b'TABLET', equipment_form.data)
+        self.assertIn(b'TELEFONO', equipment_form.data)
+        self.assertIn(b'WINDOWS 11', equipment_form.data)
+        self.assertIn(b'WINDOWS 10', equipment_form.data)
+        self.assertIn(b'ANDROID', equipment_form.data)
+        self.assertIn(b'id="area-filter"', equipment_form.data)
+        self.assertNotIn(b'id="invoice_number" name="invoice_number" value="" placeholder="Ej. 1234567890" required', equipment_form.data)
+        self.assertNotIn(b'id="purchase_order_file" name="purchase_order_file" type="file" accept=".pdf,application/pdf" required', equipment_form.data)
         for field in (
             "equipment_type",
             "brand",
@@ -351,27 +363,24 @@ class InventoryFlowTests(unittest.TestCase):
 
         equipment_data = {
             "model": "Modelo X",
-            "equipment_type": "Laptop",
+            "equipment_type": "LAPTOP",
             "brand": "Marca Uno",
             "ram": "16 GB",
             "disk_space": "512 GB",
             "storage_type": "SSD",
             "processor": "Procesador X",
             "generation": "13",
-            "operating_system": "Windows 11",
+            "operating_system": "WINDOWS 11",
             "serial_number": "SER-100",
             "name": "Laptop de prueba",
             "area_id": "1",
             "warranty_expiration": "2027-12-01",
-            "invoice_number": "FAC-001",
             "provider_id": "1",
             "assigned_to": "Ana",
             "status": "Activo",
-            "purchase_order_file": (BytesIO(b"%PDF-1.4 order"), "orden.pdf"),
         }
         missing_required_field = dict(equipment_data)
         missing_required_field.pop("processor")
-        missing_required_field.pop("purchase_order_file")
         response = self.post("/equipos/nuevo", missing_required_field)
         self.assertEqual(response.status_code, 200)
         with inventory.app.app_context():
@@ -390,10 +399,11 @@ class InventoryFlowTests(unittest.TestCase):
                 ).fetchone()
             )
         self.assertIsNotNone(equipment)
-        self.assertEqual(equipment["invoice_number"], "FAC-001")
+        self.assertEqual(equipment["invoice_number"], "")
         self.assertIsNone(equipment["invoice_file"])
-        self.assertEqual(equipment["equipment_type"], "Laptop")
-        self.assertEqual(len(list(inventory.UPLOAD_FOLDER.iterdir())), 1)
+        self.assertEqual(equipment["equipment_type"], "LAPTOP")
+        self.assertIsNone(equipment["purchase_order_file"])
+        self.assertEqual(len(list(inventory.UPLOAD_FOLDER.iterdir())), 0)
         name_search = self.client.get("/?q=Laptop%20de%20prueba").data
         self.assertIn(b'data-name="laptop de prueba"', name_search)
         self.assertIn(b'value="Laptop de prueba"', name_search)
@@ -416,9 +426,9 @@ class InventoryFlowTests(unittest.TestCase):
 
         workbook_response = self.client.get("/exportar.xlsx")
         workbook = load_workbook(BytesIO(workbook_response.data), read_only=True)
-        self.assertEqual(workbook.active["A2"].value, "Laptop")
+        self.assertEqual(workbook.active["A2"].value, "LAPTOP")
         self.assertEqual(workbook.active["O1"].value, "Número de factura")
-        self.assertEqual(workbook.active["O2"].value, "FAC-001")
+        self.assertIsNone(workbook.active["O2"].value)
 
         self.post(
             "/usuarios",
@@ -455,7 +465,7 @@ class InventoryFlowTests(unittest.TestCase):
             "storage_type": "SSD",
             "processor": "Procesador Y",
             "generation": "12",
-            "operating_system": "Windows 10",
+            "operating_system": "WINDOWS 10",
             "serial_number": "SER-200",
             "name": "Equipo de usuario estándar",
             "area_id": "1",
@@ -488,15 +498,31 @@ class InventoryFlowTests(unittest.TestCase):
                 "status": "Baja",
             },
         )
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(b"Indica el motivo de baja del equipo.", response.data)
+        self.assertIn(b'id="retirement_reason" name="retirement_reason"', response.data)
+
+        response = self.post(
+            "/equipos/1/editar",
+            {
+                "name": "Laptop asignada",
+                "area_id": "1",
+                "assigned_to": "Luis",
+                "status": "Baja",
+                "retirement_reason": "Equipo obsoleto",
+            },
+        )
         self.assertEqual(response.status_code, 302)
         with inventory.app.app_context():
             updated = inventory.get_db().execute(
-                "SELECT model, serial_number, name, assigned_to, status FROM equipment WHERE id=1"
+                "SELECT model, serial_number, name, assigned_to, status, retirement_reason "
+                "FROM equipment WHERE id=1"
             ).fetchone()
         self.assertEqual(updated["model"], "Modelo X")
         self.assertEqual(updated["serial_number"], "SER-100")
         self.assertEqual(updated["name"], "Laptop asignada")
         self.assertEqual(updated["status"], "Baja")
+        self.assertEqual(updated["retirement_reason"], "Equipo obsoleto")
         self.assertEqual(self.post("/equipos/1/eliminar", {}).status_code, 403)
         with inventory.app.app_context():
             unchanged_specs = inventory.get_db().execute(
@@ -505,7 +531,7 @@ class InventoryFlowTests(unittest.TestCase):
             ).fetchone()
         self.assertEqual(
             tuple(unchanged_specs),
-            ("Laptop", "Marca Uno", "16 GB", "512 GB", "SSD", "Procesador X", "13", "Windows 11", "FAC-001"),
+            ("LAPTOP", "Marca Uno", "16 GB", "512 GB", "SSD", "Procesador X", "13", "WINDOWS 11", ""),
         )
         history_page = self.client.get("/equipos/1/historial")
         self.assertEqual(history_page.status_code, 200)
@@ -740,6 +766,7 @@ class InventoryFlowTests(unittest.TestCase):
                     "area_id": "1",
                     "assigned_to": "Ana",
                     "status": "Baja",
+                    "retirement_reason": "Equipo obsoleto",
                 },
             ).status_code,
             302,

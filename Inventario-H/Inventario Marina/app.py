@@ -190,6 +190,7 @@ def describe_equipment_changes(item, values):
         ("invoice_number", "Número de factura"),
         ("assigned_to", "Persona asignada"),
         ("status", "Estatus"),
+        ("retirement_reason", "Motivo de baja"),
     )
     for field, label in field_labels:
         old_value = item[field]
@@ -340,9 +341,14 @@ def read_equipment_form(existing=None, admin=True):
     area_id = request.form.get("area_id", "")
     assigned_to = request.form.get("assigned_to", "").strip()
     status = request.form.get("status", "")
+    retirement_reason = request.form.get("retirement_reason", "").strip()
 
     if not name or not area_id or status not in EQUIPMENT_STATUSES:
         raise ValueError("Completa el nombre, el área y un estatus válido.")
+    if status == "Baja" and not retirement_reason:
+        raise ValueError("Indica el motivo de baja del equipo.")
+    if status != "Baja":
+        retirement_reason = ""
     if admin and (
         not model
         or not equipment_type
@@ -355,7 +361,6 @@ def read_equipment_form(existing=None, admin=True):
         or not operating_system
         or not serial_number
         or not warranty_expiration
-        or not invoice_number
         or not provider_id
     ):
         raise ValueError("Completa todos los campos obligatorios.")
@@ -399,6 +404,7 @@ def read_equipment_form(existing=None, admin=True):
         "provider_id": provider_id,
         "assigned_to": assigned_to,
         "status": status,
+        "retirement_reason": retirement_reason,
     }
 
 
