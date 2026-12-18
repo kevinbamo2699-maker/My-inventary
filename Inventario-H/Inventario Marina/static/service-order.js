@@ -50,5 +50,82 @@ document.addEventListener("DOMContentLoaded", () => {
     });
   });
 
+  const signatureCanvas = document.getElementById("received-signature-pad");
+  if (signatureCanvas) {
+    const signatureContext = signatureCanvas.getContext("2d");
+    const signatureInput = document.getElementById("received_signature");
+    const clearSignature = document.getElementById("clear-signature");
+    const editSignature = document.getElementById("edit-signature");
+    let drawing = false;
+    let changed = false;
+
+    function resizeSignatureCanvas() {
+      const width = signatureCanvas.clientWidth;
+      const height = 180;
+      if (signatureCanvas.width !== Math.round(width)) {
+        signatureCanvas.width = Math.round(width);
+        signatureCanvas.height = height;
+        signatureContext.fillStyle = "#ffffff";
+        signatureContext.fillRect(0, 0, signatureCanvas.width, signatureCanvas.height);
+        if (signatureInput.value) {
+          const image = new Image();
+          image.onload = () => signatureContext.drawImage(image, 0, 0, signatureCanvas.width, height);
+          image.src = signatureInput.value;
+        }
+      }
+      signatureContext.lineWidth = 2;
+      signatureContext.lineCap = "round";
+      signatureContext.lineJoin = "round";
+      signatureContext.strokeStyle = "#111111";
+    }
+
+    function canvasPoint(event) {
+      const rect = signatureCanvas.getBoundingClientRect();
+      return { x: event.clientX - rect.left, y: event.clientY - rect.top };
+    }
+
+    function saveSignature() {
+      signatureInput.value = signatureCanvas.toDataURL("image/png");
+    }
+
+    resizeSignatureCanvas();
+    window.addEventListener("resize", resizeSignatureCanvas);
+
+    signatureCanvas.addEventListener("pointerdown", (event) => {
+      drawing = true;
+      changed = true;
+      signatureCanvas.setPointerCapture(event.pointerId);
+      const point = canvasPoint(event);
+      signatureContext.beginPath();
+      signatureContext.moveTo(point.x, point.y);
+    });
+    signatureCanvas.addEventListener("pointermove", (event) => {
+      if (!drawing) return;
+      const point = canvasPoint(event);
+      signatureContext.lineTo(point.x, point.y);
+      signatureContext.stroke();
+    });
+    signatureCanvas.addEventListener("pointerup", () => {
+      if (!drawing) return;
+      drawing = false;
+      if (changed) saveSignature();
+    });
+    signatureCanvas.addEventListener("pointercancel", () => {
+      drawing = false;
+    });
+
+    clearSignature.addEventListener("click", () => {
+      signatureContext.clearRect(0, 0, signatureCanvas.width, signatureCanvas.height);
+      signatureContext.fillStyle = "#ffffff";
+      signatureContext.fillRect(0, 0, signatureCanvas.width, signatureCanvas.height);
+      signatureInput.value = "";
+      changed = false;
+    });
+    editSignature.addEventListener("click", () => {
+      clearSignature.click();
+      signatureCanvas.focus();
+    });
+  }
+
   updateDuration();
 });
