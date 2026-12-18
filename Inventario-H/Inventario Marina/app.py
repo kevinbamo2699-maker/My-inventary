@@ -1514,7 +1514,11 @@ def provider_detail(provider_id):
 
 
 COPISA_STATUSES = ("Activo", "Inactivo", "En mantenimiento")
-COPISA_TONER_IPS = frozenset({"10.1.102.244", "10.1.102.227"})
+COPISA_CONNECTION_TYPES = ("ETHERNET", "WiFi")
+COPISA_TONER_NETWORKS = tuple(
+    ipaddress.ip_network(f"10.1.{vlan}.0/24")
+    for vlan in (101, 102, 103)
+)
 TONER_MODEL_PATH = "js/jssrc/model/startwlm/Hme_Toner.model.htm"
 TONER_LEVEL_LIMIT = 256 * 1024
 
@@ -1557,11 +1561,19 @@ def parse_kyocera_toner_model(model_html):
 def read_printer_toner(ip_address):
     """Lee los porcentajes públicos de tóner de las impresoras autorizadas."""
     try:
-        address = str(ipaddress.ip_address(ip_address))
+        address = ipaddress.ip_address(ip_address)
     except ValueError:
         return {"levels": [], "error": "La dirección IP de la impresora no es válida."}
-    if address not in COPISA_TONER_IPS:
-        return {"levels": [], "error": "La consulta automática no está habilitada para esta IP."}
+    if not any(
+        address in network
+        and address not in (network.network_address, network.broadcast_address)
+        for network in COPISA_TONER_NETWORKS
+    ):
+        return {
+            "levels": [],
+            "error": "La consulta automática solo está habilitada para las redes "
+            "10.1.101.0/24, 10.1.102.0/24 y 10.1.103.0/24.",
+        }
 
     base_url = f"http://{address}/"
     opener = build_opener(
@@ -1596,13 +1608,31 @@ def read_printer_toner(ip_address):
     return parse_kyocera_toner_model(model_html)
 
 
-def copisa_template_values(devices):
+def copisa_template_values(devices, item=None):
     """Prepara lecturas de tóner y enlaces para los equipos COPISA."""
+    toner_statuses = {
+        device["id"]: read_printer_toner(device["ip_address"])
+        for device in devices
+    }
+    low_toner_printers = []
+    for device in devices:
+        low_levels = [
+            level
+            for level in toner_statuses[device["id"]]["levels"]
+            if level["percent"] is not None and level["percent"] < 15
+        ]
+        if low_levels:
+            low_toner_printers.append({"device": device, "levels": low_levels})
     return {
-        "toner_statuses": {
-            device["id"]: read_printer_toner(device["ip_address"])
-            for device in devices
-        },
+        "areas": queries.list_areas(get_db()),
+        "connection_types": COPISA_CONNECTION_TYPES,
+        "selected_connection_type": (
+            copisa_connection_type_value(item["connection_type"])
+            if item
+            else "ETHERNET"
+        ),
+        "toner_statuses": toner_statuses,
+        "low_toner_printers": low_toner_printers,
         "printer_urls": {
             device["id"]: copisa_printer_url(device["ip_address"])
             for device in devices
@@ -1610,13 +1640,13 @@ def copisa_template_values(devices):
     }
 
 
-def read_copisa_equipment_form():
+def read_copisa_equipment_form(existing=None):
     """Valida los datos capturados para un equipo del inventario COPISA."""
     values = {
         "brand": request.form.get("brand", "").strip()[:100],
         "model": request.form.get("model", "").strip()[:120],
         "ip_address": request.form.get("ip_address", "").strip(),
-        "toner": request.form.get("toner", "").strip()[:100],
+        "toner": existing["toner"] if existing else "",
         "location": request.form.get("location", "").strip()[:120],
         "copisa_id": request.form.get("copisa_id", "").strip()[:80],
         "connection_type": request.form.get("connection_type", "").strip()[:80],
@@ -1636,6 +1666,14 @@ def read_copisa_equipment_form():
     values["ip_address"] = str(address)
     if values["status"] not in COPISA_STATUSES:
         raise ValueError("Selecciona un estatus válido.")
+    if values["connection_type"] not in COPISA_CONNECTION_TYPES and not (
+        existing and values["connection_type"] == existing["connection_type"]
+    ):
+        raise ValueError("Selecciona un tipo de conexión válido.")
+    if not any(
+        area["name"] == values["location"] for area in queries.list_areas(get_db())
+    ) and not (existing and values["location"] == existing["location"]):
+        raise ValueError("Selecciona un área registrada.")
     try:
         values["port"] = int(values["port"])
     except ValueError as error:
@@ -1652,6 +1690,50 @@ def copisa_printer_url(ip_address):
     return f"http://{host}/"
 
 
+def copisa_connection_type_value(value):
+    """Normaliza los valores históricos de conexión para el selector actual."""
+    normalized = value.strip().casefold()
+    if normalized == "ethernet":
+        return "ETHERNET"
+    if normalized in ("wifi", "wi-fi"):
+        return "WiFi"
+    return value
+
+
+def describe_copisa_equipment_changes(item, values):
+    """Resume los campos COPISA que cambiaron para el historial."""
+    field_labels = (
+        ("brand", "Marca"),
+        ("model", "Modelo"),
+        ("ip_address", "IP"),
+        ("location", "Ubicación / área"),
+        ("copisa_id", "ID COPISA"),
+        ("connection_type", "Tipo de conexión"),
+        ("serial_number", "Número de serie"),
+        ("status", "Estatus"),
+        ("port", "Puerto"),
+    )
+    changes = []
+    for field, label in field_labels:
+        old_value = item[field]
+        new_value = values[field]
+        if old_value != new_value:
+            changes.append(f"{label}: {old_value or '—'} → {new_value or '—'}")
+    return changes
+
+
+def record_copisa_equipment_movement(db, device, action, details):
+    """Registra quién realizó una acción sobre un equipo COPISA."""
+    queries.insert_copisa_equipment_movement(
+        db,
+        device,
+        g.user["username"],
+        action,
+        details,
+        datetime.now().astimezone().isoformat(timespec="seconds"),
+    )
+
+
 @app.get("/proveedores/copisa")
 @roles_required("admin")
 def copisa_inventory():
@@ -1666,14 +1748,27 @@ def copisa_inventory():
     )
 
 
+@app.get("/proveedores/copisa/historial")
+@roles_required("admin")
+def copisa_equipment_history():
+    """Muestra el historial de altas, ediciones y eliminaciones COPISA."""
+    movements = queries.list_copisa_equipment_movements(get_db())
+    return render_template("copisa_history.html", movements=movements)
+
+
 @app.post("/proveedores/copisa")
 @roles_required("admin")
 def copisa_equipment_create():
     """Registra un equipo COPISA y evita direcciones IP o puertos inválidos."""
     try:
         values = read_copisa_equipment_form()
-        queries.insert_copisa_equipment(get_db(), values)
-        get_db().commit()
+        db = get_db()
+        device_id = queries.insert_copisa_equipment(db, values)
+        device = queries.get_copisa_equipment(db, device_id)
+        record_copisa_equipment_movement(
+            db, device, "Alta", "Registro creado."
+        )
+        db.commit()
         flash("Equipo COPISA agregado.", "success")
         return redirect(url_for("copisa_inventory"))
     except (ValueError, sqlite3.IntegrityError) as error:
@@ -1695,8 +1790,14 @@ def copisa_equipment_edit(device_id):
         abort(404)
     if request.method == "POST":
         try:
-            values = read_copisa_equipment_form()
+            values = read_copisa_equipment_form(existing=item)
+            changes = describe_copisa_equipment_changes(item, values)
             queries.update_copisa_equipment(db, device_id, values)
+            if changes:
+                updated_device = queries.get_copisa_equipment(db, device_id)
+                record_copisa_equipment_movement(
+                    db, updated_device, "Edición", "; ".join(changes)
+                )
             db.commit()
             flash("Equipo COPISA actualizado.", "success")
             return redirect(url_for("copisa_inventory", equipo=device_id))
@@ -1710,7 +1811,7 @@ def copisa_equipment_edit(device_id):
     return render_template(
         "copisa.html",
         devices=devices,
-        **copisa_template_values(devices),
+        **copisa_template_values(devices, item=item),
         statuses=COPISA_STATUSES,
         item=item,
     )
@@ -1721,8 +1822,12 @@ def copisa_equipment_edit(device_id):
 def copisa_equipment_delete(device_id):
     """Elimina una ficha del inventario COPISA."""
     db = get_db()
-    if queries.get_copisa_equipment(db, device_id) is None:
+    device = queries.get_copisa_equipment(db, device_id)
+    if device is None:
         abort(404)
+    record_copisa_equipment_movement(
+        db, device, "Eliminación", "Registro eliminado."
+    )
     queries.delete_copisa_equipment(db, device_id)
     db.commit()
     flash("Equipo COPISA eliminado.", "success")

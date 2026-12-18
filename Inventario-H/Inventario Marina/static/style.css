@@ -31,6 +31,7 @@ body {
 .table-card, .form-card, .auth-card, .search-card, .qr-card { background: white; border: 1px solid var(--line); border-radius: 1rem; box-shadow: 0 8px 26px rgba(27, 85, 112, .045); }
 .search-card { padding: 1rem; }
 .dashboard-filter { min-width: min(100%, 260px); }
+.low-toner-alert { max-width: 28rem; }
 .dash-card, .dash-list-card {
   background: white;
   border: 1px solid var(--line);

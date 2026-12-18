@@ -40,6 +40,21 @@ def initialize_schema(db):
             status TEXT NOT NULL,
             port INTEGER NOT NULL CHECK (port BETWEEN 1 AND 65535)
         );
+        CREATE TABLE IF NOT EXISTS copisa_equipment_movements (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            device_id INTEGER REFERENCES copisa_equipment(id) ON DELETE SET NULL,
+            device_brand TEXT NOT NULL,
+            device_model TEXT NOT NULL,
+            ip_address TEXT NOT NULL,
+            serial_number TEXT NOT NULL,
+            location TEXT NOT NULL,
+            username TEXT NOT NULL,
+            action TEXT NOT NULL,
+            details TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_copisa_equipment_movements_device
+            ON copisa_equipment_movements (device_id, id DESC);
         CREATE TABLE IF NOT EXISTS equipment (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             model TEXT NOT NULL,
@@ -883,6 +898,37 @@ def update_copisa_equipment(db, device_id, values):
 
 def delete_copisa_equipment(db, device_id):
     db.execute("DELETE FROM copisa_equipment WHERE id = ?", (device_id,))
+
+
+def insert_copisa_equipment_movement(
+    db, device, username, action, details, created_at
+):
+    db.execute(
+        """
+        INSERT INTO copisa_equipment_movements
+            (device_id, device_brand, device_model, ip_address, serial_number,
+             location, username, action, details, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            device["id"],
+            device["brand"],
+            device["model"],
+            device["ip_address"],
+            device["serial_number"],
+            device["location"],
+            username,
+            action,
+            details,
+            created_at,
+        ),
+    )
+
+
+def list_copisa_equipment_movements(db):
+    return db.execute(
+        "SELECT * FROM copisa_equipment_movements ORDER BY id DESC"
+    ).fetchall()
 
 
 # Exportación y descarga de archivos

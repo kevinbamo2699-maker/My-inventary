@@ -624,6 +624,39 @@ class InventoryFlowTests(unittest.TestCase):
             inventory.read_printer_toner("192.0.2.1")["levels"], []
         )
 
+    def test_toner_reads_registered_printers_in_supported_vlans_only(self):
+        model_html = b"_pp.ColorOrMono = 'mono';\n_Renaming.push(parseInt('63',10));"
+        for ip_address in ("10.1.101.20", "10.1.102.20", "10.1.103.20"):
+            with self.subTest(ip_address=ip_address):
+                with patch.object(inventory, "build_opener") as build_opener:
+                    opener = build_opener.return_value
+                    opener.open.side_effect = [
+                        BytesIO(b"index"),
+                        BytesIO(b"start"),
+                        BytesIO(model_html),
+                    ]
+                    result = inventory.read_printer_toner(ip_address)
+
+                self.assertEqual(
+                    result,
+                    {"levels": [{"name": "Negro", "percent": 63}], "error": None},
+                )
+                self.assertEqual(opener.open.call_count, 3)
+                self.assertTrue(
+                    all(
+                        call.args[0].full_url.startswith(f"http://{ip_address}/")
+                        for call in opener.open.call_args_list
+                    )
+                )
+
+        with patch.object(inventory, "build_opener") as build_opener:
+            for ip_address in ("10.1.101.0", "10.1.103.255", "10.1.104.20"):
+                with self.subTest(blocked_ip=ip_address):
+                    self.assertTrue(
+                        inventory.read_printer_toner(ip_address)["error"]
+                    )
+            build_opener.assert_not_called()
+
     def test_copisa_inventory_and_printer_status_view(self):
         self.client.get("/setup")
         self.post(
@@ -638,20 +671,29 @@ class InventoryFlowTests(unittest.TestCase):
         administration = self.client.get("/administracion")
         self.assertIn(b"Administrar usuarios", administration.data)
         self.assertIn(b"Inventario COPISA", administration.data)
+        self.post("/areas", {"name": "Sistemas"})
+        self.post("/areas", {"name": "Archivo"})
         home_page = self.client.get("/")
         self.assertNotIn(b'class="nav-link" href="/usuarios"', home_page.data)
         copisa_page = self.client.get("/proveedores/copisa")
         self.assertEqual(copisa_page.status_code, 200)
         self.assertIn(b'placeholder="10.1.102.244"', copisa_page.data)
+        self.assertIn(b'value="KYOCERA"', copisa_page.data)
+        self.assertNotIn(b'name="toner"', copisa_page.data)
+        self.assertIn(b'id="area-filter"', copisa_page.data)
+        self.assertIn(b'value="Sistemas"', copisa_page.data)
+        self.assertIn(b'<option value="ETHERNET" selected>', copisa_page.data)
+        self.assertIn(b'<option value="WiFi" >', copisa_page.data)
+        self.assertIn(b'<option value="Activo" selected>', copisa_page.data)
+        self.assertIn(b'href="/proveedores/copisa/historial"', copisa_page.data)
 
         device = {
             "brand": "Kyocera",
             "model": "ECOSYS M5526cdw",
             "ip_address": "10.1.102.244",
-            "toner": "80 %",
-            "location": "Recepción",
+            "location": "Sistemas",
             "copisa_id": "COP-001",
-            "connection_type": "Ethernet",
+            "connection_type": "ETHERNET",
             "serial_number": "KY-001",
             "status": "Activo",
             "port": "9100",
@@ -674,6 +716,24 @@ class InventoryFlowTests(unittest.TestCase):
         self.assertIn(b"ECOSYS M5526cdw", response.data)
         self.assertIn(b"52%", response.data)
         self.assertIn(b"46%", response.data)
+        self.assertIn("Área: Sistemas".encode("utf-8"), response.data)
+        self.assertNotIn(b'id="low-toner-alert"', response.data)
+
+        low_toner = {
+            "levels": [
+                {"name": "Negro", "percent": 14},
+                {"name": "Cian", "percent": 15},
+            ],
+            "error": None,
+        }
+        with patch.object(inventory, "read_printer_toner", return_value=low_toner):
+            low_toner_page = self.client.get("/proveedores/copisa")
+        self.assertIn(b'id="low-toner-alert"', low_toner_page.data)
+        alert_content = low_toner_page.data.split(b'id="low-toner-alert"', 1)[1].split(
+            b"</div>", 1
+        )[0]
+        self.assertIn(b"Negro 14%", alert_content)
+        self.assertNotIn(b"Cian 15%", alert_content)
         with inventory.app.app_context():
             saved = inventory.queries.get_copisa_equipment(inventory.get_db(), 1)
             self.assertEqual(saved["port"], 9100)
@@ -689,6 +749,12 @@ class InventoryFlowTests(unittest.TestCase):
         with inventory.app.app_context():
             saved = inventory.queries.get_copisa_equipment(inventory.get_db(), 1)
             self.assertEqual(saved["location"], "Archivo")
+        history_page = self.client.get("/proveedores/copisa/historial")
+        self.assertEqual(history_page.status_code, 200)
+        self.assertIn(b"admin", history_page.data)
+        self.assertIn(b"Alta", history_page.data)
+        self.assertIn(b"Edici\xc3\xb3n", history_page.data)
+        self.assertIn(b"Ubicaci\xc3\xb3n / \xc3\xa1rea: Sistemas \xe2\x86\x92 Archivo", history_page.data)
 
         invalid_ip = dict(device, copisa_id="COP-002", ip_address="not-an-ip")
         self.assertEqual(self.post("/proveedores/copisa", invalid_ip).status_code, 302)
@@ -704,6 +770,8 @@ class InventoryFlowTests(unittest.TestCase):
             self.post("/proveedores/copisa/1/eliminar", {}).status_code, 302
         )
         self.assertEqual(self.client.get("/proveedores/copisa").status_code, 200)
+        history_page = self.client.get("/proveedores/copisa/historial")
+        self.assertIn(b"Eliminaci\xc3\xb3n", history_page.data)
         with inventory.app.app_context():
             count = inventory.get_db().execute(
                 "SELECT COUNT(*) FROM copisa_equipment"

@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% block title %}Historial COPISA · Inventario Marina{% endblock %}
+{% block content %}
+<div class="page-heading">
+  <div>
+    <a class="back-link" href="{{ url_for('copisa_inventory') }}">← Volver a COPISA</a>
+    <div class="eyebrow mt-4">Inventario de proveedor</div>
+    <h1 class="h2 mb-1">Historial de cambios COPISA</h1>
+    <p class="text-secondary mb-0">Consulta quién creó, editó o eliminó cada registro y qué cambió.</p>
+  </div>
+</div>
+<section class="table-card">
+  {% if movements %}
+  <div class="table-responsive"><table class="table align-middle mb-0">
+    <thead><tr><th>Fecha</th><th>Usuario</th><th>Acción</th><th>Impresora</th><th>Serie</th><th>IP</th><th>Área</th><th>Detalle</th></tr></thead>
+    <tbody>
+      {% for movement in movements %}
+      <tr>
+        <td class="text-nowrap">{{ movement.created_at.replace('T', ' ') }}</td>
+        <td>{{ movement.username }}</td>
+        <td>{{ movement.action }}</td>
+        <td>{{ movement.device_brand }} {{ movement.device_model }}</td>
+        <td>{{ movement.serial_number }}</td>
+        <td>{{ movement.ip_address }}</td>
+        <td>{{ movement.location }}</td>
+        <td>{{ movement.details }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table></div>
+  {% else %}
+  <div class="empty-state"><p class="text-secondary mb-0">El historial de equipos COPISA empieza con esta actualización; los cambios anteriores no se pueden reconstruir.</p></div>
+  {% endif %}
+</section>
+{% endblock %}
