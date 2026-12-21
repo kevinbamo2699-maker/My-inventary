@@ -28,3 +28,19 @@ if (equipmentStatus && retirementReasonGroup && retirementReason) {
   equipmentStatus.addEventListener("change", updateRetirementReason);
   updateRetirementReason();
 }
+
+const equipmentType = document.getElementById("equipment_type");
+const contractField = document.getElementById("contract-field");
+
+if (equipmentType && contractField) {
+  const updateContractField = () => {
+    const isPhone = equipmentType.value === "Celulares";
+    contractField.hidden = !isPhone;
+    if (!isPhone) {
+      document.getElementById("por_contrato").checked = false;
+    }
+  };
+
+  equipmentType.addEventListener("change", updateContractField);
+  updateContractField();
+}
