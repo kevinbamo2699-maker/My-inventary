@@ -13,8 +13,16 @@
     {# Solo admin puede crear o cambiar los datos técnicos y de compra. #}
     <div class="form-section"><h2 class="h6">Datos del equipo</h2>
       <div class="row g-3">
-        {% set equipment_types = ['LAPTOP', 'ALL IN ONE', 'TABLET', 'TELEFONO'] %}
+        {% set equipment_types = ['LAPTOP', 'ALL IN ONE', 'TABLET', 'TELEFONO', 'Celulares', 'Monitor', 'Televisiones', 'Camaras', 'AP', 'Impresoras', 'Bocina Grandstream'] %}
         <div class="col-md-6"><label class="form-label" for="equipment_type">Tipo de equipo *</label><select class="form-select" id="equipment_type" name="equipment_type" required><option value="">Selecciona tipo de equipo</option>{% if item and item.equipment_type and item.equipment_type not in equipment_types %}<option value="{{ item.equipment_type }}" selected>{{ item.equipment_type }}</option>{% endif %}{% for equipment_type in equipment_types %}<option value="{{ equipment_type }}" {% if item and item.equipment_type == equipment_type %}selected{% endif %}>{{ equipment_type }}</option>{% endfor %}</select></div>
+        {% if is_admin %}
+        <div class="col-md-6" id="contract-field" {% if not item or item.equipment_type != 'Celulares' %}hidden{% endif %}>
+          <div class="form-check mt-4">
+            <input class="form-check-input" id="por_contrato" name="por_contrato" type="checkbox" {% if item and item.por_contrato %}checked{% endif %}>
+            <label class="form-check-label" for="por_contrato">Por Contrato</label>
+          </div>
+        </div>
+        {% endif %}
         <div class="col-md-6"><label class="form-label" for="brand">Marca *</label><input class="form-control" id="brand" name="brand" value="{{ item.brand if item else '' }}" required></div>
         <div class="col-md-6"><label class="form-label" for="model">Modelo *</label><input class="form-control" id="model" name="model" value="{{ item.model if item else '' }}" required></div>
         <div class="col-md-6"><label class="form-label" for="serial_number">Número de serie *</label><input class="form-control" id="serial_number" name="serial_number" value="{{ item.serial_number if item else '' }}" required></div>
