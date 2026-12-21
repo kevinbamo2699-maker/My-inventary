@@ -191,6 +191,7 @@ def describe_equipment_changes(item, values):
         ("assigned_to", "Persona asignada"),
         ("status", "Estatus"),
         ("retirement_reason", "Motivo de baja"),
+        ("por_contrato", "Por contrato"),
     )
     for field, label in field_labels:
         old_value = item[field]
@@ -319,6 +320,7 @@ def read_equipment_form(existing=None, admin=True):
         invoice_file = existing["invoice_file"] if existing else None
         purchase_order_file = existing["purchase_order_file"] if existing else None
         responsiva_file = existing["responsiva_file"] if existing else None
+        por_contrato = existing["por_contrato"] if existing and "por_contrato" in existing.keys() else 0
     else:
         model = existing["model"]
         equipment_type = existing["equipment_type"]
@@ -336,6 +338,7 @@ def read_equipment_form(existing=None, admin=True):
         invoice_file = existing["invoice_file"]
         purchase_order_file = existing["purchase_order_file"]
         responsiva_file = existing["responsiva_file"]
+        por_contrato = existing["por_contrato"] if existing and "por_contrato" in existing.keys() else 0
 
     name = request.form.get("name", "").strip()
     area_id = request.form.get("area_id", "")
@@ -382,6 +385,9 @@ def read_equipment_form(existing=None, admin=True):
             raise ValueError("La fecha de garantía no es válida.") from None
         purchase_order_file = save_pdf("purchase_order_file", purchase_order_file)
         responsiva_file = save_pdf("responsiva_file", responsiva_file)
+        por_contrato = 1 if equipment_type == "Celulares" and request.form.get("por_contrato") == "on" else 0
+    elif equipment_type != "Celulares":
+        por_contrato = 0
 
     return {
         "model": model,
@@ -405,6 +411,7 @@ def read_equipment_form(existing=None, admin=True):
         "assigned_to": assigned_to,
         "status": status,
         "retirement_reason": retirement_reason,
+        "por_contrato": por_contrato,
     }
 
 
@@ -573,7 +580,7 @@ def login():
             session.clear()
             session["user_id"] = user["id"]
             session["csrf_token"] = secrets.token_hex(32)
-            return redirect(url_for("index"))
+            return redirect(url_for("equipment_dashboard"))
         flash("Usuario o contraseña incorrectos.", "danger")
     return render_template("login.html")
 
@@ -596,6 +603,78 @@ def index():
     )
     return render_template(
         "index.html", equipment=equipment, search_term=search_term
+    )
+
+
+@app.get("/equipos/dashboard")
+@login_required
+def equipment_dashboard():
+    """Presenta estadísticas generales y desgloses del inventario de equipos."""
+    db = get_db()
+    totals = db.execute(
+        """
+        SELECT COUNT(*) AS total,
+               SUM(CASE WHEN status = 'Activo' THEN 1 ELSE 0 END) AS active,
+               SUM(CASE WHEN status = 'En reparación' THEN 1 ELSE 0 END) AS repair,
+               SUM(CASE WHEN status = 'Baja' THEN 1 ELSE 0 END) AS retired
+        FROM equipment
+        """
+    ).fetchone()
+    contract = db.execute(
+        """
+        SELECT COUNT(*) AS total
+        FROM equipment
+        WHERE equipment_type = 'Celulares' AND por_contrato = 1
+        """
+    ).fetchone()["total"]
+    by_type = db.execute(
+        """
+        SELECT COALESCE(NULLIF(equipment_type, ''), 'Sin tipo') AS label,
+               COUNT(*) AS total,
+               SUM(CASE WHEN status = 'Activo' THEN 1 ELSE 0 END) AS active,
+               SUM(CASE WHEN status = 'En reparación' THEN 1 ELSE 0 END) AS repair,
+               SUM(CASE WHEN status = 'Baja' THEN 1 ELSE 0 END) AS retired,
+               SUM(CASE WHEN equipment_type = 'Celulares' AND por_contrato = 1 THEN 1 ELSE 0 END) AS contract
+        FROM equipment
+        GROUP BY COALESCE(NULLIF(equipment_type, ''), 'Sin tipo')
+        ORDER BY label
+        """
+    ).fetchall()
+    by_area = db.execute(
+        """
+        SELECT a.name AS label,
+               COUNT(e.id) AS total,
+               SUM(CASE WHEN e.status = 'Activo' THEN 1 ELSE 0 END) AS active,
+               SUM(CASE WHEN e.status = 'En reparación' THEN 1 ELSE 0 END) AS repair,
+               SUM(CASE WHEN e.status = 'Baja' THEN 1 ELSE 0 END) AS retired
+        FROM areas a
+        LEFT JOIN equipment e ON e.area_id = a.id
+        GROUP BY a.id, a.name
+        HAVING COUNT(e.id) > 0
+        ORDER BY a.name
+        """
+    ).fetchall()
+    type_area_rows = db.execute(
+        """
+        SELECT COALESCE(NULLIF(e.equipment_type, ''), 'Sin tipo') AS equipment_type,
+               a.name AS area,
+               COUNT(*) AS total
+        FROM equipment e
+        JOIN areas a ON a.id = e.area_id
+        GROUP BY COALESCE(NULLIF(e.equipment_type, ''), 'Sin tipo'), a.name
+        """
+    ).fetchall()
+    matrix = {}
+    for row in type_area_rows:
+        matrix.setdefault(row["equipment_type"], {})[row["area"]] = row["total"]
+
+    return render_template(
+        "equipment_dashboard.html",
+        totals=totals,
+        contract=contract,
+        by_type=by_type,
+        by_area=by_area,
+        matrix=matrix,
     )
 
 
