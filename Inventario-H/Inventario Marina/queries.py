@@ -77,7 +77,8 @@ def initialize_schema(db):
             provider_id INTEGER NOT NULL REFERENCES providers(id),
             assigned_to TEXT NOT NULL DEFAULT '',
             status TEXT NOT NULL DEFAULT 'Activo',
-            retirement_reason TEXT NOT NULL DEFAULT ''
+            retirement_reason TEXT NOT NULL DEFAULT '',
+            por_contrato INTEGER NOT NULL DEFAULT 0
         );
         CREATE TABLE IF NOT EXISTS equipment_movements (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -188,6 +189,7 @@ def initialize_schema(db):
         "invoice_number": "TEXT NOT NULL DEFAULT ''",
         "responsiva_file": "TEXT",
         "retirement_reason": "TEXT NOT NULL DEFAULT ''",
+        "por_contrato": "INTEGER NOT NULL DEFAULT 0",
     }
     for column, definition in new_columns.items():
         if column not in existing_columns:
@@ -315,12 +317,14 @@ def insert_equipment(db, values):
             (model, equipment_type, brand, ram, disk_space, storage_type,
              processor, generation, operating_system, serial_number, name, area_id,
              warranty_expiration, invoice_number, invoice_file, purchase_order_file,
-             responsiva_file, provider_id, assigned_to, status, retirement_reason)
+             responsiva_file, provider_id, assigned_to, status, retirement_reason,
+             por_contrato)
         VALUES
             (:model, :equipment_type, :brand, :ram, :disk_space, :storage_type,
              :processor, :generation, :operating_system, :serial_number, :name, :area_id,
              :warranty_expiration, :invoice_number, :invoice_file, :purchase_order_file,
-             :responsiva_file, :provider_id, :assigned_to, :status, :retirement_reason)
+             :responsiva_file, :provider_id, :assigned_to, :status, :retirement_reason,
+             :por_contrato)
         """,
         values,
     )
@@ -337,7 +341,8 @@ def update_equipment_admin(db, values):
             area_id=:area_id, warranty_expiration=:warranty_expiration,
             invoice_number=:invoice_number, purchase_order_file=:purchase_order_file,
             responsiva_file=:responsiva_file, provider_id=:provider_id,
-            assigned_to=:assigned_to, status=:status, retirement_reason=:retirement_reason
+            assigned_to=:assigned_to, status=:status, retirement_reason=:retirement_reason,
+            por_contrato=:por_contrato
         WHERE id=:id
         """,
         values,
