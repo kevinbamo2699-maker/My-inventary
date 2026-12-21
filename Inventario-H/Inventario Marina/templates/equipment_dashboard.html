@@ -1,0 +1,138 @@
+{% extends "base.html" %}
+{% block title %}Dashboard de equipos · Inventario Marina{% endblock %}
+{% block content %}
+<section class="equipment-dashboard">
+  <div class="dashboard-hero">
+    <div>
+      <div class="dashboard-eyebrow">Centro de control</div>
+      <h1>Dashboard de equipos</h1>
+      <p>Visualiza el estado del inventario hospitalario y su distribución.</p>
+    </div>
+    <a class="dashboard-action" href="{{ url_for('index') }}">
+      Ver inventario
+      <span aria-hidden="true">→</span>
+    </a>
+  </div>
+
+  <div class="kpi-grid">
+    <article class="kpi-card kpi-primary">
+      <div class="kpi-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24"><path d="M4 5h16v11H4zM8 20h8M12 16v4"/></svg>
+      </div>
+      <div>
+        <span class="kpi-label">Total registrados</span>
+        <strong class="kpi-value">{{ totals.total or 0 }}</strong>
+        <span class="kpi-caption">Equipos en el inventario</span>
+      </div>
+    </article>
+    <article class="kpi-card kpi-active">
+      <div class="kpi-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></svg>
+      </div>
+      <div>
+        <span class="kpi-label">Activos</span>
+        <strong class="kpi-value">{{ totals.active or 0 }}</strong>
+        <span class="kpi-caption">Disponibles y operativos</span>
+      </div>
+    </article>
+    <article class="kpi-card kpi-repair">
+      <div class="kpi-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24"><path d="m14 6 4 4M5 19l8-8M14 4l6 6-3 3-6-6z"/></svg>
+      </div>
+      <div>
+        <span class="kpi-label">En reparación</span>
+        <strong class="kpi-value">{{ totals.repair or 0 }}</strong>
+        <span class="kpi-caption">Equipos en mantenimiento</span>
+      </div>
+    </article>
+    <article class="kpi-card kpi-contract">
+      <div class="kpi-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24"><rect x="7" y="3" width="10" height="18" rx="2"/><path d="M10 18h4"/></svg>
+      </div>
+      <div>
+        <span class="kpi-label">Celulares por contrato</span>
+        <strong class="kpi-value">{{ contract or 0 }}</strong>
+        <span class="kpi-caption">Dispositivos contratados</span>
+      </div>
+    </article>
+  </div>
+
+  <div class="dashboard-grid">
+    <article class="dashboard-panel dashboard-panel-wide">
+      <div class="panel-heading">
+        <div><span class="panel-kicker">Clasificación</span><h2>Inventario por tipo</h2></div>
+        <span class="panel-badge">{{ by_type|length }} tipos</span>
+      </div>
+      <div class="table-responsive">
+        <table class="dashboard-table">
+          <thead><tr><th>Tipo de equipo</th><th>Total</th><th>Activos</th><th>Reparación</th><th>Baja</th><th>Contrato</th></tr></thead>
+          <tbody>
+          {% for row in by_type %}
+          <tr>
+            <td><span class="type-dot"></span><strong>{{ row.label }}</strong></td>
+            <td><strong>{{ row.total }}</strong></td>
+            <td><span class="status-count status-active">{{ row.active or 0 }}</span></td>
+            <td><span class="status-count status-repair">{{ row.repair or 0 }}</span></td>
+            <td><span class="status-count status-retired">{{ row.retired or 0 }}</span></td>
+            <td>{{ row.contract or 0 }}</td>
+          </tr>
+          {% else %}
+          <tr><td colspan="6" class="dashboard-empty">No hay equipos registrados.</td></tr>
+          {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </article>
+
+    <article class="dashboard-panel">
+      <div class="panel-heading">
+        <div><span class="panel-kicker">Distribución</span><h2>Inventario por área</h2></div>
+      </div>
+      <div class="area-list">
+        {% for row in by_area %}
+        <div class="area-item">
+          <div class="area-meta"><span>{{ row.label }}</span><strong>{{ row.total }}</strong></div>
+          <div class="area-track">
+            <span style="width: {{ ((row.total / (totals.total or 1)) * 100)|round(1) }}%"></span>
+          </div>
+          <div class="area-status">
+            <span>{{ row.active or 0 }} activos</span>
+            <span>{{ row.repair or 0 }} reparación</span>
+          </div>
+        </div>
+        {% else %}
+        <p class="dashboard-empty">No hay equipos registrados.</p>
+        {% endfor %}
+      </div>
+    </article>
+  </div>
+
+  <article class="dashboard-panel matrix-panel">
+    <div class="panel-heading">
+      <div><span class="panel-kicker">Cruce detallado</span><h2>Tipo de equipo por área</h2></div>
+      <span class="panel-badge">{{ by_area|length }} áreas</span>
+    </div>
+    <div class="table-responsive">
+      <table class="dashboard-table matrix-table">
+        <thead><tr><th>Tipo</th>{% for area in by_area %}<th>{{ area.label }}</th>{% endfor %}<th>Total</th></tr></thead>
+        <tbody>
+        {% for type_row in by_type %}
+        <tr>
+          <th>{{ type_row.label }}</th>
+          {% set ns = namespace(row_total=0) %}
+          {% for area in by_area %}
+            {% set count = matrix.get(type_row.label, {}).get(area.label, 0) %}
+            {% set ns.row_total = ns.row_total + count %}
+            <td>{% if count %}<span class="matrix-value">{{ count }}</span>{% else %}<span class="matrix-zero">0</span>{% endif %}</td>
+          {% endfor %}
+          <td><strong>{{ ns.row_total }}</strong></td>
+        </tr>
+        {% else %}
+        <tr><td colspan="{{ by_area|length + 2 }}" class="dashboard-empty">No hay equipos registrados.</td></tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </article>
+</section>
+{% endblock %}
