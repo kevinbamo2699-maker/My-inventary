@@ -1,0 +1,127 @@
+MY-INVENTARY - INICIO AUTOMATICO Y MISMA IP
+
+Cuando la computadora servidora se apaga, reinicia o pierde energía:
+- Windows debe arrancar.
+- El usuario o el servicio debe iniciar el proyecto.
+- El equipo debe volver a obtener la misma dirección IPv4.
+
+La aplicación debe escuchar en 0.0.0.0:5000. No es necesario poner la IP dentro
+del código; la IP pertenece a la tarjeta de red de la computadora.
+
+
+1. CONSERVAR LA MISMA IP
+========================
+
+Método recomendado: reserva DHCP en el router.
+
+1. Consulta la IPv4 y la MAC física de la computadora:
+
+   ipconfig /all
+
+2. Entra a la administración del router (dirección de puerta de enlace, normalmente
+   10.1.102.1, 10.1.100.1 o similar).
+3. Busca Reserva DHCP, DHCP Reservation, Address Reservation o Asociación MAC-IP.
+4. Asocia la MAC Ethernet de la computadora con 10.1.102.56.
+5. Guarda y reinicia el router únicamente si el fabricante lo solicita.
+
+La reserva asegura que el equipo recupere normalmente 10.1.102.56 aunque Windows
+se reinicie o se apague. Si el router no permite reservas, usa una IP fija en Windows,
+pero asegúrate de que no esté dentro del rango DHCP activo para evitar conflictos.
+
+Para configurar IP fija en Windows:
+- Panel de Control -> Centro de redes y recursos compartidos -> Propiedades del adaptador
+  Ethernet -> Protocolo de Internet versión 4 (TCP/IPv4).
+- Usa la configuración obtenida mediante ipconfig /all:
+  - IP: 10.1.102.56
+  - Máscara: normalmente 255.255.255.0
+  - Puerta de enlace: la puerta de enlace predeterminada indicada por ipconfig.
+  - DNS: los DNS indicados por ipconfig o los DNS corporativos autorizados.
+
+IMPORTANTE: no pongas una IP fija sin conocer el rango DHCP y la puerta de enlace.
+La reserva en el router es más segura.
+
+
+2. INICIO MANUAL DESPUÉS DE UN APAGADO
+=====================================
+
+Abre PowerShell:
+
+cd "C:\Users\soporte.pv\Documents\My-inventary\Inventario-H\Inventario Marina"
+py app.py
+
+Mantén abierta la ventana. O ejecuta:
+
+INICIAR_SERVIDOR_LAN.bat
+
+No es necesario iniciar Flask con host=127.0.0.1. app.py ya está configurado para
+escuchar en la red LAN mediante Waitress.
+
+
+3. INICIAR AUTOMATICAMENTE CON WINDOWS
+=====================================
+
+Opción recomendada: Programador de tareas.
+
+1. Abre "Programador de tareas" (taskschd.msc).
+2. Acciones -> Crear tarea.
+3. Nombre: My-Inventary LAN.
+4. Selecciona "Ejecutar tanto si el usuario inició sesión como si no".
+5. Configura "Accionar con los privilegios más altos" si tu política lo permite.
+6. Pestaña Desencadenadores -> Nuevo -> Al iniciar el equipo.
+7. Pestaña Acciones -> Nuevo:
+   - Acción: Iniciar un programa.
+   - Programa: C:\Users\soporte.pv\Documents\My-inventary\Inventario-H\Inventario Marina\INICIAR_SERVIDOR_LAN.bat
+   - Iniciar en: C:\Users\soporte.pv\Documents\My-inventary\Inventario-H\Inventario Marina
+8. Pestaña Configuración:
+   - Permite que la tarea se vuelva a ejecutar si falla.
+   - Configura reinicio cada 1 minuto, hasta 3 intentos.
+9. Guarda y proporciona la contraseña de Windows cuando se solicite.
+
+Nota: para que el servidor abra sesión y acceda a los archivos, la tarea debe ejecutarse
+con la cuenta de Windows que tiene permiso sobre la carpeta del proyecto.
+Al usar "Al iniciar", el inicio puede tardar algunos segundos mientras arranca la red.
+Si el proyecto no inicia, agrega una acción posterior o un retraso de 30-60 segundos.
+
+
+4. ALTERNATIVA SIMPLE: INICIO CON SESION
+======================================
+
+1. Win+R -> shell:startup
+2. Crea un acceso directo a INICIAR_SERVIDOR_LAN.bat.
+3. El servidor iniciará automáticamente cuando inicie sesión el usuario.
+
+Esta alternativa NO inicia el servidor antes de que el usuario inicie sesión.
+
+
+5. VERIFICAR DESPUES DE REINICIAR
+================================
+
+En la computadora servidora:
+
+ipconfig
+netstat -ano | Select-String ":5000"
+
+Prueba:
+
+http://127.0.0.1:5000
+
+Desde otro dispositivo:
+
+http://10.1.102.56:5000
+
+Si la IP cambió, busca la nueva IPv4 de Ethernet con ipconfig y usa esa dirección.
+
+
+6. SI NO ARRANCA AUTOMATICAMENTE
+================================
+
+- Verifica que Python exista en la ruta usada por INICIAR_SERVIDOR_LAN.bat.
+- Ejecuta el .bat manualmente y observa si aparece un error.
+- Comprueba el Firewall: debe permitir TCP entrante al puerto 5000.
+- Comprueba que el usuario de la tarea tenga permisos sobre la carpeta.
+- Espera a que Windows complete la conexión de red.
+- Revisa el historial de ejecución en el Programador de tareas.
+
+Para ver si 5000 está escuchando:
+
+netstat -ano | Select-String ":5000"
