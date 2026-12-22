@@ -1,11 +1,15 @@
+import base64
+import binascii
 import hmac
 import ipaddress
+import struct
 from io import BytesIO
 from http.cookiejar import CookieJar
 import os
 import re
 import secrets
 import sqlite3
+import unicodedata
 from urllib.error import HTTPError, URLError
 from urllib.request import HTTPCookieProcessor, HTTPRedirectHandler, Request as UrlRequest, build_opener
 import uuid
@@ -57,6 +61,22 @@ SERVICE_TYPES = (
 SERVICE_PRIORITIES = ("Alta", "Media", "Baja")
 SERVICE_STATUSES = ("Activa", "Hecha", "Archivada")
 EQUIPMENT_CONDITIONS = ("Operativo", "Con limitaciones", "Fuera de servicio")
+ROOM_NUMBERS = (
+    "101", "102", "103", "104", "105", "106", "107", "108", "109", "110",
+    "111", "112", "114", "206", "208", "209", "210", "211",
+)
+ROOM_INSPECTION_STATUSES = ("Funciona", "No funciona", "No aplica")
+ROOM_INSPECTION_FIELDS = (
+    ("emergency_room_status", "Llamado de emergencia — habitación"),
+    ("emergency_bath_status", "Llamado de emergencia — baño"),
+    ("tv_status", "TV"),
+    ("tv_remote_status", "Control de TV"),
+    ("base_phone_status", "Teléfono de base"),
+)
+MAX_ROOM_OBSERVATIONS_LENGTH = 2000
+MAX_EQUIPMENT_NOTES_LENGTH = 2000
+MAX_SUPERVISOR_NAME_LENGTH = 120
+MAX_ROOM_SIGNATURE_BYTES = 256 * 1024
 MIN_PASSWORD_LENGTH = 8
 
 app = Flask(__name__)
@@ -176,6 +196,7 @@ def describe_equipment_changes(item, values):
     changes = []
     field_labels = (
         ("name", "Nombre"),
+        ("notes", "Notas y observaciones"),
         ("model", "Modelo"),
         ("equipment_type", "Tipo de equipo"),
         ("brand", "Marca"),
@@ -198,6 +219,8 @@ def describe_equipment_changes(item, values):
         new_value = values[field]
         if old_value != new_value:
             changes.append(f"{label}: {old_value or '—'} → {new_value or '—'}")
+    if item["entry_date"] != values["entry_date"]:
+        changes.append("Fecha de ingreso actualizada")
 
     related_fields = (
         ("area_id", "area_name", "Área", "areas"),
@@ -301,7 +324,7 @@ def save_pdf(field_name, current_file=None):
 
 
 def read_equipment_form(existing=None, admin=True):
-    """Valida el formulario; estándar solo puede cambiar los campos de asignación."""
+    """Valida el formulario; estándar solo puede cambiar asignación y notas."""
     choices = equipment_choices()
     if admin:
         model = request.form.get("model", "").strip()
@@ -314,6 +337,7 @@ def read_equipment_form(existing=None, admin=True):
         generation = request.form.get("generation", "").strip()
         operating_system = request.form.get("operating_system", "").strip()
         serial_number = request.form.get("serial_number", "").strip()
+        entry_date = request.form.get("entry_date", "").strip()
         warranty_expiration = request.form.get("warranty_expiration", "").strip()
         invoice_number = request.form.get("invoice_number", "").strip()
         provider_id = request.form.get("provider_id", "")
@@ -332,6 +356,7 @@ def read_equipment_form(existing=None, admin=True):
         generation = existing["generation"]
         operating_system = existing["operating_system"]
         serial_number = existing["serial_number"]
+        entry_date = existing["entry_date"]
         warranty_expiration = existing["warranty_expiration"]
         invoice_number = existing["invoice_number"]
         provider_id = existing["provider_id"]
@@ -341,13 +366,31 @@ def read_equipment_form(existing=None, admin=True):
         por_contrato = existing["por_contrato"] if existing and "por_contrato" in existing.keys() else 0
 
     name = request.form.get("name", "").strip()
+    existing_notes = (
+        existing["notes"]
+        if existing and "notes" in existing.keys()
+        else ""
+    )
+    notes = request.form.get("notes", existing_notes).strip()
     area_id = request.form.get("area_id", "")
+    if not area_id:
+        submitted_area = request.form.get("area_search", "").strip().casefold()
+        area_id = next(
+            (
+                str(area["id"])
+                for area in choices["areas"]
+                if area["name"].casefold() == submitted_area
+            ),
+            "",
+        )
     assigned_to = request.form.get("assigned_to", "").strip()
     status = request.form.get("status", "")
     retirement_reason = request.form.get("retirement_reason", "").strip()
 
     if not name or not area_id or status not in EQUIPMENT_STATUSES:
         raise ValueError("Completa el nombre, el área y un estatus válido.")
+    if len(notes) > MAX_EQUIPMENT_NOTES_LENGTH:
+        raise ValueError("Las notas y observaciones no pueden superar 2000 caracteres.")
     if status == "Baja" and not retirement_reason:
         raise ValueError("Indica el motivo de baja del equipo.")
     if status != "Baja":
@@ -363,6 +406,7 @@ def read_equipment_form(existing=None, admin=True):
         or not generation
         or not operating_system
         or not serial_number
+        or not entry_date
         or not warranty_expiration
         or not provider_id
     ):
@@ -380,13 +424,19 @@ def read_equipment_form(existing=None, admin=True):
         raise ValueError("El proveedor seleccionado no existe.")
     if admin:
         try:
+            date.fromisoformat(entry_date)
             date.fromisoformat(warranty_expiration)
         except ValueError:
-            raise ValueError("La fecha de garantía no es válida.") from None
+            raise ValueError("La fecha de ingreso o de garantía no es válida.") from None
         purchase_order_file = save_pdf("purchase_order_file", purchase_order_file)
         responsiva_file = save_pdf("responsiva_file", responsiva_file)
-        por_contrato = 1 if equipment_type == "Celulares" and request.form.get("por_contrato") == "on" else 0
-    elif equipment_type != "Celulares":
+        por_contrato = (
+            1
+            if equipment_type.casefold() == "celulares"
+            and request.form.get("por_contrato") == "on"
+            else 0
+        )
+    elif equipment_type.casefold() != "celulares":
         por_contrato = 0
 
     return {
@@ -401,7 +451,9 @@ def read_equipment_form(existing=None, admin=True):
         "operating_system": operating_system,
         "serial_number": serial_number,
         "name": name,
+        "notes": notes,
         "area_id": area_id,
+        "entry_date": entry_date,
         "warranty_expiration": warranty_expiration,
         "invoice_number": invoice_number,
         "invoice_file": invoice_file,
@@ -412,6 +464,60 @@ def read_equipment_form(existing=None, admin=True):
         "status": status,
         "retirement_reason": retirement_reason,
         "por_contrato": por_contrato,
+    }
+
+
+def read_room_inspection_form():
+    room_number = request.form.get("room_number", "").strip()
+    if room_number not in ROOM_NUMBERS:
+        raise ValueError("Selecciona una habitación válida.")
+
+    values = {
+        field: request.form.get(field, "").strip()
+        for field, _label in ROOM_INSPECTION_FIELDS
+    }
+    if any(value not in ROOM_INSPECTION_STATUSES for value in values.values()):
+        raise ValueError("Selecciona un resultado válido para cada elemento.")
+
+    observations = request.form.get("observations", "").strip()
+    if len(observations) > MAX_ROOM_OBSERVATIONS_LENGTH:
+        raise ValueError("Las observaciones no pueden superar 2000 caracteres.")
+
+    supervisor_name = request.form.get("supervisor_name", "").strip()
+    if not supervisor_name or len(supervisor_name) > MAX_SUPERVISOR_NAME_LENGTH:
+        raise ValueError("Escribe el nombre de Supervisión de Enfermería (máximo 120 caracteres).")
+
+    signature_data = request.form.get("signature_data", "")
+    data_url_prefix = "data:image/png;base64,"
+    if not signature_data.startswith(data_url_prefix):
+        raise ValueError("Captura la firma dibujada de Supervisión de Enfermería.")
+    encoded_signature = signature_data[len(data_url_prefix):]
+    if len(encoded_signature) > ((MAX_ROOM_SIGNATURE_BYTES + 2) // 3) * 4:
+        raise ValueError("La firma es demasiado grande; vuelve a dibujarla.")
+    try:
+        signature_png = base64.b64decode(encoded_signature, validate=True)
+    except (binascii.Error, ValueError):
+        raise ValueError("La firma dibujada no tiene un formato válido.") from None
+
+    if (
+        len(signature_png) < 33
+        or not signature_png.startswith(b"\x89PNG\r\n\x1a\n")
+        or signature_png[8:12] != b"\x00\x00\x00\r"
+        or signature_png[12:16] != b"IHDR"
+    ):
+        raise ValueError("La firma dibujada no es una imagen PNG válida.")
+    width, height = struct.unpack(">II", signature_png[16:24])
+    if not (1 <= width <= 4096 and 1 <= height <= 2048):
+        raise ValueError("La imagen de la firma tiene dimensiones no válidas.")
+    if len(signature_png) > MAX_ROOM_SIGNATURE_BYTES:
+        raise ValueError("La firma es demasiado grande; vuelve a dibujarla.")
+
+    return {
+        "room_number": room_number,
+        **values,
+        "observations": observations,
+        "supervisor_name": supervisor_name,
+        "signature_png": signature_png,
     }
 
 
@@ -624,25 +730,26 @@ def equipment_dashboard():
         """
         SELECT COUNT(*) AS total
         FROM equipment
-        WHERE equipment_type = 'Celulares' AND por_contrato = 1
+        WHERE UPPER(TRIM(equipment_type)) = 'CELULARES' AND por_contrato = 1
         """
     ).fetchone()["total"]
     by_type = db.execute(
         """
-        SELECT COALESCE(NULLIF(equipment_type, ''), 'Sin tipo') AS label,
+        SELECT COALESCE(NULLIF(UPPER(TRIM(equipment_type)), ''), 'Sin tipo') AS label,
                COUNT(*) AS total,
                SUM(CASE WHEN status = 'Activo' THEN 1 ELSE 0 END) AS active,
                SUM(CASE WHEN status = 'En reparación' THEN 1 ELSE 0 END) AS repair,
                SUM(CASE WHEN status = 'Baja' THEN 1 ELSE 0 END) AS retired,
-               SUM(CASE WHEN equipment_type = 'Celulares' AND por_contrato = 1 THEN 1 ELSE 0 END) AS contract
+               SUM(CASE WHEN UPPER(TRIM(equipment_type)) = 'CELULARES' AND por_contrato = 1 THEN 1 ELSE 0 END) AS contract
         FROM equipment
-        GROUP BY COALESCE(NULLIF(equipment_type, ''), 'Sin tipo')
+        GROUP BY COALESCE(NULLIF(UPPER(TRIM(equipment_type)), ''), 'Sin tipo')
         ORDER BY label
         """
     ).fetchall()
     by_area = db.execute(
         """
-        SELECT a.name AS label,
+        SELECT a.id AS id,
+               a.name AS label,
                COUNT(e.id) AS total,
                SUM(CASE WHEN e.status = 'Activo' THEN 1 ELSE 0 END) AS active,
                SUM(CASE WHEN e.status = 'En reparación' THEN 1 ELSE 0 END) AS repair,
@@ -656,12 +763,12 @@ def equipment_dashboard():
     ).fetchall()
     type_area_rows = db.execute(
         """
-        SELECT COALESCE(NULLIF(e.equipment_type, ''), 'Sin tipo') AS equipment_type,
+        SELECT COALESCE(NULLIF(UPPER(TRIM(e.equipment_type)), ''), 'Sin tipo') AS equipment_type,
                a.name AS area,
                COUNT(*) AS total
         FROM equipment e
         JOIN areas a ON a.id = e.area_id
-        GROUP BY COALESCE(NULLIF(e.equipment_type, ''), 'Sin tipo'), a.name
+        GROUP BY COALESCE(NULLIF(UPPER(TRIM(e.equipment_type)), ''), 'Sin tipo'), a.name
         """
     ).fetchall()
     matrix = {}
@@ -675,6 +782,146 @@ def equipment_dashboard():
         by_type=by_type,
         by_area=by_area,
         matrix=matrix,
+    )
+
+
+def add_calendar_years(value, years):
+    """Suma años calendario y ajusta aniversarios de 29 de febrero."""
+    try:
+        return value.replace(year=value.year + years)
+    except ValueError:
+        return value.replace(year=value.year + years, month=2, day=28)
+
+
+def equipment_lifespan_status(item, today=None):
+    """Calcula el semáforo de vida útil sin exponer la fecha de ingreso."""
+    equipment_type = unicodedata.normalize(
+        "NFKD", str(item.get("equipment_type") or "")
+    ).encode("ascii", "ignore").decode("ascii").casefold().replace("-", " ")
+    if "laptop" in equipment_type:
+        useful_years, warning_years = 5, 3
+    elif "all in one" in equipment_type:
+        useful_years, warning_years = 8, 5
+    elif "monitor" in equipment_type:
+        useful_years, warning_years = 10, 7
+    elif "tablet" in equipment_type or any(
+        term in equipment_type
+        for term in ("telefono", "celular", "smartphone", "smart phone", "phone")
+    ):
+        useful_years, warning_years = 5, 2
+    else:
+        return {"key": "unknown", "label": "Tipo sin regla de vida útil"}
+
+    entry_date_value = item.get("entry_date")
+    if not entry_date_value:
+        return {"key": "unknown", "label": "Fecha de ingreso pendiente"}
+    try:
+        entry_date = date.fromisoformat(str(entry_date_value))
+    except ValueError:
+        return {"key": "unknown", "label": "Fecha de ingreso pendiente"}
+
+    current_date = today or date.today()
+    if current_date >= add_calendar_years(entry_date, useful_years):
+        return {"key": "red", "label": "Vida útil cumplida"}
+    if current_date >= add_calendar_years(entry_date, warning_years):
+        return {"key": "yellow", "label": "Próximo al fin de vida útil"}
+    return {"key": "green", "label": "Vida útil en rango"}
+
+
+@app.get("/equipos/consulta-ubicacion")
+@login_required
+def equipment_area_view():
+    """Permite consultar el inventario detallado de un área seleccionada."""
+    db = get_db()
+    areas = queries.list_areas(db)
+    area_filter = request.args.get("area_id", "").strip()
+    selected_area = None
+    area_equipment = []
+    if area_filter:
+        try:
+            selected_area_id = int(area_filter)
+        except ValueError:
+            abort(400)
+        selected_area = queries.get_area(db, selected_area_id)
+        if selected_area is None:
+            abort(404)
+        rows = queries.list_equipment_for_area(
+            db, selected_area_id, active_only=g.user["role"] == "viewer"
+        )
+        for row in rows:
+            item = dict(row)
+            item["life_status"] = equipment_lifespan_status(item)
+            area_equipment.append(item)
+
+    return render_template(
+        "equipment_area_view.html",
+        areas=areas,
+        selected_area=selected_area,
+        area_equipment=area_equipment,
+    )
+
+
+@app.route("/habitaciones/verificacion", methods=["GET", "POST"])
+@login_required
+def room_inspections():
+    db = get_db()
+    can_create = g.user["role"] in ("admin", "standard")
+    form_values = None
+    selected_room = request.args.get("room", "").strip()
+
+    if request.method == "POST":
+        if not can_create:
+            abort(403)
+        try:
+            values = read_room_inspection_form()
+            values["created_by"] = g.user["username"]
+            values["created_at"] = datetime.now().astimezone().isoformat(
+                timespec="seconds"
+            )
+            queries.add_room_inspection(db, values)
+            db.commit()
+            flash("Verificación guardada correctamente.", "success")
+            return redirect(
+                url_for("room_inspections", room=values["room_number"])
+            )
+        except ValueError as error:
+            flash(
+                f"{error} Vuelve a dibujar la firma después de corregir el formulario.",
+                "danger",
+            )
+            posted_room = request.form.get("room_number", "").strip()
+            selected_room = posted_room if posted_room in ROOM_NUMBERS else ""
+            form_values = {
+                field: request.form.get(field, "")
+                for field, _label in ROOM_INSPECTION_FIELDS
+            }
+            form_values["observations"] = request.form.get("observations", "")
+            form_values["supervisor_name"] = request.form.get(
+                "supervisor_name", ""
+            )
+
+    if selected_room and selected_room not in ROOM_NUMBERS:
+        abort(404)
+
+    inspections = []
+    if selected_room:
+        for row in queries.list_room_inspections(db, selected_room):
+            inspection = dict(row)
+            inspection["signature_base64"] = base64.b64encode(
+                inspection.pop("signature_png")
+            ).decode("ascii")
+            inspections.append(inspection)
+
+    return render_template(
+        "room_inspections.html",
+        rooms=ROOM_NUMBERS,
+        inspection_counts=queries.list_room_inspection_counts(db),
+        selected_room=selected_room,
+        inspections=inspections,
+        checklist_fields=ROOM_INSPECTION_FIELDS,
+        status_options=ROOM_INSPECTION_STATUSES,
+        can_create=can_create,
+        form_values=form_values or {},
     )
 
 

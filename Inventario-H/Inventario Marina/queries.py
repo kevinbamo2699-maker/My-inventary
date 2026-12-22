@@ -69,6 +69,7 @@ def initialize_schema(db):
             serial_number TEXT NOT NULL UNIQUE,
             name TEXT NOT NULL,
             area_id INTEGER NOT NULL REFERENCES areas(id),
+            entry_date TEXT,
             warranty_expiration TEXT NOT NULL,
             invoice_number TEXT NOT NULL DEFAULT '',
             invoice_file TEXT,
@@ -78,7 +79,8 @@ def initialize_schema(db):
             assigned_to TEXT NOT NULL DEFAULT '',
             status TEXT NOT NULL DEFAULT 'Activo',
             retirement_reason TEXT NOT NULL DEFAULT '',
-            por_contrato INTEGER NOT NULL DEFAULT 0
+            por_contrato INTEGER NOT NULL DEFAULT 0,
+            notes TEXT NOT NULL DEFAULT ''
         );
         CREATE TABLE IF NOT EXISTS equipment_movements (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -93,6 +95,28 @@ def initialize_schema(db):
         );
         CREATE INDEX IF NOT EXISTS idx_equipment_movements_equipment
             ON equipment_movements (equipment_id, id DESC);
+        CREATE TABLE IF NOT EXISTS room_inspections (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            room_number TEXT NOT NULL,
+            emergency_room_status TEXT NOT NULL
+                CHECK (emergency_room_status IN ('Funciona', 'No funciona', 'No aplica')),
+            emergency_bath_status TEXT NOT NULL
+                CHECK (emergency_bath_status IN ('Funciona', 'No funciona', 'No aplica')),
+            tv_status TEXT NOT NULL
+                CHECK (tv_status IN ('Funciona', 'No funciona', 'No aplica')),
+            tv_remote_status TEXT NOT NULL
+                CHECK (tv_remote_status IN ('Funciona', 'No funciona', 'No aplica')),
+            base_phone_status TEXT NOT NULL
+                CHECK (base_phone_status IN ('Funciona', 'No funciona', 'No aplica')),
+            observations TEXT NOT NULL DEFAULT '',
+            supervisor_name TEXT NOT NULL,
+            signature_png BLOB NOT NULL
+                CHECK (length(signature_png) BETWEEN 33 AND 262144),
+            created_by TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_room_inspections_room_date
+            ON room_inspections (room_number, created_at DESC, id DESC);
         CREATE TABLE IF NOT EXISTS user_movements (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
@@ -186,10 +210,12 @@ def initialize_schema(db):
         "processor": "TEXT NOT NULL DEFAULT ''",
         "generation": "TEXT NOT NULL DEFAULT ''",
         "operating_system": "TEXT NOT NULL DEFAULT ''",
+        "entry_date": "TEXT",
         "invoice_number": "TEXT NOT NULL DEFAULT ''",
         "responsiva_file": "TEXT",
         "retirement_reason": "TEXT NOT NULL DEFAULT ''",
         "por_contrato": "INTEGER NOT NULL DEFAULT 0",
+        "notes": "TEXT NOT NULL DEFAULT ''",
     }
     for column, definition in new_columns.items():
         if column not in existing_columns:
@@ -310,21 +336,63 @@ def list_equipment(db, active_only=False):
     return db.execute(query + " ORDER BY e.name", parameters).fetchall()
 
 
+def add_room_inspection(db, values):
+    cursor = db.execute(
+        """
+        INSERT INTO room_inspections
+            (room_number, emergency_room_status, emergency_bath_status,
+             tv_status, tv_remote_status, base_phone_status, observations,
+             supervisor_name, signature_png, created_by, created_at)
+        VALUES
+            (:room_number, :emergency_room_status, :emergency_bath_status,
+             :tv_status, :tv_remote_status, :base_phone_status, :observations,
+             :supervisor_name, :signature_png, :created_by, :created_at)
+        """,
+        values,
+    )
+    return cursor.lastrowid
+
+
+def list_room_inspection_counts(db):
+    return {
+        row["room_number"]: row["total"]
+        for row in db.execute(
+            """
+            SELECT room_number, COUNT(*) AS total
+            FROM room_inspections
+            GROUP BY room_number
+            """
+        ).fetchall()
+    }
+
+
+def list_room_inspections(db, room_number):
+    return db.execute(
+        """
+        SELECT *
+        FROM room_inspections
+        WHERE room_number = ?
+        ORDER BY created_at DESC, id DESC
+        """,
+        (room_number,),
+    ).fetchall()
+
+
 def insert_equipment(db, values):
     cursor = db.execute(
         """
         INSERT INTO equipment
             (model, equipment_type, brand, ram, disk_space, storage_type,
              processor, generation, operating_system, serial_number, name, area_id,
-             warranty_expiration, invoice_number, invoice_file, purchase_order_file,
+             entry_date, warranty_expiration, invoice_number, invoice_file, purchase_order_file,
              responsiva_file, provider_id, assigned_to, status, retirement_reason,
-             por_contrato)
+             por_contrato, notes)
         VALUES
             (:model, :equipment_type, :brand, :ram, :disk_space, :storage_type,
              :processor, :generation, :operating_system, :serial_number, :name, :area_id,
-             :warranty_expiration, :invoice_number, :invoice_file, :purchase_order_file,
+             :entry_date, :warranty_expiration, :invoice_number, :invoice_file, :purchase_order_file,
              :responsiva_file, :provider_id, :assigned_to, :status, :retirement_reason,
-             :por_contrato)
+             :por_contrato, :notes)
         """,
         values,
     )
@@ -338,11 +406,12 @@ def update_equipment_admin(db, values):
             brand=:brand, ram=:ram, disk_space=:disk_space, storage_type=:storage_type,
             processor=:processor, generation=:generation,
             operating_system=:operating_system, serial_number=:serial_number, name=:name,
-            area_id=:area_id, warranty_expiration=:warranty_expiration,
+            area_id=:area_id, entry_date=:entry_date,
+            warranty_expiration=:warranty_expiration,
             invoice_number=:invoice_number, purchase_order_file=:purchase_order_file,
             responsiva_file=:responsiva_file, provider_id=:provider_id,
             assigned_to=:assigned_to, status=:status, retirement_reason=:retirement_reason,
-            por_contrato=:por_contrato
+            por_contrato=:por_contrato, notes=:notes
         WHERE id=:id
         """,
         values,
@@ -354,7 +423,7 @@ def update_equipment_standard(db, values):
         """
         UPDATE equipment
         SET name=:name, area_id=:area_id, assigned_to=:assigned_to, status=:status,
-            retirement_reason=:retirement_reason
+            retirement_reason=:retirement_reason, notes=:notes
         WHERE id=:id
         """,
         values,
@@ -792,15 +861,17 @@ def get_area(db, area_id):
     return db.execute("SELECT * FROM areas WHERE id = ?", (area_id,)).fetchone()
 
 
-def list_equipment_for_area(db, area_id):
-    return db.execute(
-        """
+def list_equipment_for_area(db, area_id, active_only=False):
+    query = """
         SELECT e.*, p.name AS provider_name FROM equipment e
         JOIN providers p ON p.id = e.provider_id
-        WHERE e.area_id = ? ORDER BY e.name
-        """,
-        (area_id,),
-    ).fetchall()
+        WHERE e.area_id = ?
+    """
+    parameters = [area_id]
+    if active_only:
+        query += " AND e.status = ?"
+        parameters.append("Activo")
+    return db.execute(query + " ORDER BY e.name", parameters).fetchall()
 
 
 # Proveedores

@@ -1,0 +1,129 @@
+{% extends "base.html" %}
+{% block title %}Verificación de habitaciones · Inventario Marina{% endblock %}
+{% block content %}
+<section class="equipment-dashboard room-inspections-page">
+  <div class="dashboard-hero">
+    <div>
+      <div class="dashboard-eyebrow">Verificación de habitaciones</div>
+      <h1>Checklist de habitaciones</h1>
+      <p>Registra el estado de los equipos y consulta verificaciones anteriores.</p>
+    </div>
+  </div>
+
+  <section class="dashboard-panel room-selection-panel" aria-labelledby="room-selection-title">
+    <div class="panel-heading">
+      <div><span class="panel-kicker">Habitaciones</span><h2 id="room-selection-title">Selecciona una habitación</h2></div>
+    </div>
+    <div class="room-selection-grid">
+      {% for room in rooms %}
+      <a class="room-choice {% if selected_room == room %}room-choice-selected{% endif %}"
+         href="{{ url_for('room_inspections', room=room) }}"
+         {% if selected_room == room %}aria-current="page"{% endif %}>
+        <span>Habitación</span>
+        <strong>{{ room }}</strong>
+        <small>{{ inspection_counts.get(room, 0) }} revisiones</small>
+      </a>
+      {% endfor %}
+    </div>
+  </section>
+
+  {% if selected_room %}
+  <section class="dashboard-panel room-record-panel" aria-labelledby="room-record-title">
+    <div class="panel-heading">
+      <div><span class="panel-kicker">Habitación {{ selected_room }}</span><h2 id="room-record-title">Nueva verificación</h2></div>
+    </div>
+    {% if can_create %}
+    <form method="post" action="{{ url_for('room_inspections') }}" data-room-inspection-form>
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <input type="hidden" name="room_number" value="{{ selected_room }}">
+      <div class="room-checklist-grid">
+        {% for field, label in checklist_fields %}
+        <div class="room-checklist-item">
+          <label class="form-label" for="{{ field }}">{{ label }} *</label>
+          <select class="form-select" id="{{ field }}" name="{{ field }}" required>
+            <option value="">Selecciona un resultado</option>
+            {% for option in status_options %}
+            <option value="{{ option }}" {% if form_values.get(field) == option %}selected{% endif %}>{{ option }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        {% endfor %}
+        <div class="room-observations-field">
+          <label class="form-label" for="observations">Observaciones</label>
+          <textarea class="form-control" id="observations" name="observations" rows="3" maxlength="2000">{{ form_values.get('observations', '') }}</textarea>
+        </div>
+      </div>
+
+      <div class="supervisor-signature-section">
+        <div>
+          <label class="form-label" for="supervisor_name">Nombre de Supervisión de Enfermería *</label>
+          <input class="form-control" id="supervisor_name" name="supervisor_name" maxlength="120" value="{{ form_values.get('supervisor_name', '') }}" autocomplete="name" required>
+        </div>
+        <div>
+          <label class="form-label" for="supervisor-signature">Firma de Supervisión de Enfermería *</label>
+          <canvas class="supervisor-signature-pad" id="supervisor-signature" width="900" height="180" tabindex="0" aria-label="Área para dibujar la firma de Supervisión de Enfermería" aria-describedby="signature-help signature-error"></canvas>
+          <input id="signature_data" name="signature_data" type="hidden">
+          <div class="signature-pad-actions">
+            <p class="form-text mb-0" id="signature-help">Dibuja la firma con el mouse, lápiz o dedo.</p>
+            <button class="btn btn-sm btn-outline-secondary" type="button" data-signature-clear>Limpiar firma</button>
+          </div>
+          <p class="signature-validation-message text-danger mb-0" data-signature-error aria-live="polite"></p>
+        </div>
+      </div>
+      <div class="d-flex justify-content-end mt-4">
+        <button class="btn btn-primary" type="submit">Guardar verificación</button>
+      </div>
+    </form>
+    {% else %}
+    <div class="alert alert-info mb-0">Tu perfil puede consultar el historial, pero no registrar verificaciones.</div>
+    {% endif %}
+  </section>
+
+  <section class="dashboard-panel room-history-panel" aria-labelledby="room-history-title">
+    <div class="panel-heading">
+      <div><span class="panel-kicker">Registros guardados</span><h2 id="room-history-title">Historial de habitación {{ selected_room }}</h2></div>
+      <span class="panel-badge">{{ inspections|length }} registro{% if inspections|length != 1 %}s{% endif %}</span>
+    </div>
+    <div class="room-inspection-history">
+      {% for inspection in inspections %}
+      <article class="room-inspection-record">
+        <div class="inspection-record-heading">
+          <div>
+            <h3>Verificación del {{ inspection.created_at.replace('T', ' ') }}</h3>
+            <p>Registró: {{ inspection.created_by }}</p>
+          </div>
+          <span class="panel-badge">Habitación {{ inspection.room_number }}</span>
+        </div>
+        <dl class="inspection-results">
+          {% for field, label in checklist_fields %}
+          <div>
+            <dt>{{ label }}</dt>
+            <dd class="inspection-status {% if inspection[field] == 'Funciona' %}inspection-status-ok{% elif inspection[field] == 'No funciona' %}inspection-status-fail{% else %}inspection-status-na{% endif %}">{{ inspection[field] }}</dd>
+          </div>
+          {% endfor %}
+        </dl>
+        <div class="inspection-observations">
+          <strong>Observaciones</strong>
+          <p>{{ inspection.observations or 'Sin observaciones.' }}</p>
+        </div>
+        <div class="inspection-signature">
+          <div>
+            <span>Firma de Supervisión de Enfermería</span>
+            <strong>{{ inspection.supervisor_name }}</strong>
+          </div>
+          <img src="data:image/png;base64,{{ inspection.signature_base64 }}" alt="Firma de {{ inspection.supervisor_name }}">
+        </div>
+      </article>
+      {% else %}
+      <p class="dashboard-empty mb-0">Aún no hay verificaciones guardadas para esta habitación.</p>
+      {% endfor %}
+    </div>
+  </section>
+  {% else %}
+  <p class="dashboard-empty">Selecciona una habitación para iniciar una verificación o consultar su historial.</p>
+  {% endif %}
+</section>
+{% endblock %}
+{% block scripts %}
+<script src="{{ url_for('static', filename='room-inspection.js') }}" defer></script>
+{% endblock %}

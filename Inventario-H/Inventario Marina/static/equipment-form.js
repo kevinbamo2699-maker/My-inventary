@@ -1,17 +1,27 @@
-const areaFilter = document.getElementById("area-filter");
-const areaSelect = document.getElementById("area_id");
+const areaSearch = document.getElementById("area-search");
+const areaId = document.getElementById("area_id");
+const areaOptions = document.getElementById("areas-options");
 
-if (areaFilter && areaSelect) {
+if (areaSearch && areaId && areaOptions) {
   const normalize = (value) =>
-    value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
-  const areaOptions = Array.from(areaSelect.options).slice(1);
+    value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
+  const options = Array.from(areaOptions.options);
+  const syncAreaId = () => {
+    const selectedArea = options.find(
+      (option) => normalize(option.value) === normalize(areaSearch.value),
+    );
+    areaId.value = selectedArea ? selectedArea.dataset.areaId : "";
+    areaSearch.setCustomValidity(
+      areaSearch.value.trim() && !selectedArea
+        ? "Selecciona un área de la lista."
+        : "",
+    );
+  };
 
-  areaFilter.addEventListener("input", () => {
-    const filter = normalize(areaFilter.value.trim());
-    areaOptions.forEach((option) => {
-      option.hidden = !normalize(option.textContent).includes(filter);
-    });
-  });
+  areaSearch.addEventListener("input", syncAreaId);
+  areaSearch.addEventListener("change", syncAreaId);
+  areaSearch.form.addEventListener("submit", syncAreaId);
+  syncAreaId();
 }
 
 const equipmentStatus = document.getElementById("status");
@@ -34,7 +44,7 @@ const contractField = document.getElementById("contract-field");
 
 if (equipmentType && contractField) {
   const updateContractField = () => {
-    const isPhone = equipmentType.value === "Celulares";
+    const isPhone = equipmentType.value.toUpperCase() === "CELULARES";
     contractField.hidden = !isPhone;
     if (!isPhone) {
       document.getElementById("por_contrato").checked = false;

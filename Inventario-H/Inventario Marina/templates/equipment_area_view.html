@@ -1,0 +1,60 @@
+{% extends "base.html" %}
+{% block title %}Consulta por ubicación · Inventario Marina{% endblock %}
+{% block content %}
+<section class="equipment-dashboard">
+  <div class="dashboard-hero">
+    <div>
+      <div class="dashboard-eyebrow">Inventario</div>
+      <h1>Consulta por ubicación</h1>
+      <p>Selecciona un área para consultar sus equipos y su vida útil.</p>
+    </div>
+    <a class="dashboard-action" href="{{ url_for('equipment_dashboard') }}">
+      Volver al dashboard
+      <span aria-hidden="true">→</span>
+    </a>
+  </div>
+
+  <section class="dashboard-panel area-focus-panel" aria-labelledby="area-focus-title">
+    <div class="panel-heading">
+      <div><span class="panel-kicker">Consulta por ubicación</span><h2 id="area-focus-title">Equipos del área</h2></div>
+      <form class="area-focus-form" method="get" action="{{ url_for('equipment_area_view') }}">
+        <label class="visually-hidden" for="area-select">Seleccionar área</label>
+        <select class="form-select" id="area-select" name="area_id" required>
+          <option value="">Selecciona un área</option>
+          {% for area in areas %}
+          <option value="{{ area.id }}" {% if selected_area and selected_area.id == area.id %}selected{% endif %}>{{ area.name }}</option>
+          {% endfor %}
+        </select>
+        <button class="btn btn-primary" type="submit">Ver área</button>
+      </form>
+    </div>
+    {% if selected_area %}
+    <div class="area-focus-summary">
+      <div><span>Área seleccionada</span><strong>{{ selected_area.name }}</strong></div>
+      <span class="panel-badge" id="selected-area-count">{{ area_equipment|length }} equipo{% if area_equipment|length != 1 %}s{% endif %}</span>
+    </div>
+    <div class="equipment-info-grid">
+      {% for item in area_equipment %}
+      <article class="equipment-info-card">
+        <div class="equipment-info-heading">
+          <div><h3>{{ item.name }}</h3><span class="equipment-type-label">{{ item.equipment_type|upper }}</span></div>
+          <span class="status-count {% if item.status == 'Activo' %}status-active{% elif item.status == 'En reparación' %}status-repair{% else %}status-retired{% endif %}">{{ item.status }}</span>
+        </div>
+        <dl class="equipment-info-details">
+          <div><dt>Marca / modelo</dt><dd>{{ item.brand or '—' }} {{ item.model }}</dd></div>
+          <div><dt>Número de serie</dt><dd>{{ item.serial_number }}</dd></div>
+          <div><dt>Persona asignada</dt><dd>{{ item.assigned_to or 'Sin asignar' }}</dd></div>
+          {% if item.provider_name %}<div><dt>Proveedor</dt><dd>{{ item.provider_name }}</dd></div>{% endif %}
+        </dl>
+        <span class="lifetime-badge lifetime-{{ item.life_status.key }}" role="status">{{ item.life_status.label }}</span>
+      </article>
+      {% else %}
+      <p class="dashboard-empty">No hay equipos que mostrar en esta área.</p>
+      {% endfor %}
+    </div>
+    {% else %}
+    <p class="dashboard-empty">Selecciona un área para consultar la cantidad de equipos y sus tarjetas informativas.</p>
+    {% endif %}
+  </section>
+</section>
+{% endblock %}

@@ -90,7 +90,7 @@
       </div>
       <div class="area-list">
         {% for row in by_area %}
-        <div class="area-item">
+        <a class="area-item" href="{{ url_for('equipment_area_view', area_id=row.id) }}" aria-label="Ver inventario del área {{ row.label }}">
           <div class="area-meta"><span>{{ row.label }}</span><strong>{{ row.total }}</strong></div>
           <div class="area-track">
             <span style="width: {{ ((row.total / (totals.total or 1)) * 100)|round(1) }}%"></span>
@@ -99,7 +99,7 @@
             <span>{{ row.active or 0 }} activos</span>
             <span>{{ row.repair or 0 }} reparación</span>
           </div>
-        </div>
+        </a>
         {% else %}
         <p class="dashboard-empty">No hay equipos registrados.</p>
         {% endfor %}

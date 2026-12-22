@@ -86,10 +86,13 @@ class InventoryFlowTests(unittest.TestCase):
                 columns = {row[1] for row in db.execute("PRAGMA table_info(equipment)")}
                 migrated = db.execute(
                     "SELECT model, serial_number, name, invoice_file, invoice_number, "
-                    "equipment_type, brand FROM equipment WHERE id=1"
+                    "equipment_type, brand, entry_date, notes FROM equipment WHERE id=1"
                 ).fetchone()
                 has_movement_table = db.execute(
                     "SELECT 1 FROM sqlite_master WHERE type='table' AND name='equipment_movements'"
+                ).fetchone()
+                has_room_inspections_table = db.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='room_inspections'"
                 ).fetchone()
                 user_columns = {row[1] for row in db.execute("PRAGMA table_info(users)")}
             finally:
@@ -105,11 +108,14 @@ class InventoryFlowTests(unittest.TestCase):
                     "processor",
                     "generation",
                     "operating_system",
+                    "entry_date",
                     "retirement_reason",
+                    "notes",
                 }.issubset(columns)
             )
             self.assertTrue({"email", "is_active"}.issubset(user_columns))
             self.assertTrue(has_movement_table)
+            self.assertTrue(has_room_inspections_table)
             self.assertEqual(
                 migrated,
                 (
@@ -119,6 +125,8 @@ class InventoryFlowTests(unittest.TestCase):
                     "factura-anterior.pdf",
                     "",
                     "",
+                    "",
+                    None,
                     "",
                 ),
             )
@@ -141,6 +149,142 @@ class InventoryFlowTests(unittest.TestCase):
         # Inicia una sesión como lo haría una persona desde la página de acceso.
         self.client.get("/login")
         return self.post("/login", {"username": username, "password": password})
+
+    def test_equipment_lifespan_traffic_light_boundaries(self):
+        today = date(2026, 1, 1)
+        cases = (
+            ("LAPTOP", "2024-01-02", "green"),
+            ("LAPTOP", "2023-01-01", "yellow"),
+            ("LAPTOP", "2021-01-01", "red"),
+            ("ALL IN ONE", "2021-01-01", "yellow"),
+            ("ALL IN ONE", "2018-01-01", "red"),
+            ("MONITOR", "2019-01-01", "yellow"),
+            ("MONITOR", "2016-01-01", "red"),
+            ("TELEFONO", "2024-01-01", "yellow"),
+            ("CELULARES", "2024-01-01", "yellow"),
+            ("TABLET", "2024-01-01", "yellow"),
+            ("LAPTOP", "2020-02-29", "red"),
+        )
+        for equipment_type, entry_date, expected in cases:
+            with self.subTest(equipment_type=equipment_type, entry_date=entry_date):
+                result = inventory.equipment_lifespan_status(
+                    {"equipment_type": equipment_type, "entry_date": entry_date},
+                    today=today,
+                )
+                self.assertEqual(result["key"], expected)
+
+        self.assertEqual(
+            inventory.equipment_lifespan_status(
+                {"equipment_type": "LAPTOP", "entry_date": None}, today=today
+            )["key"],
+            "unknown",
+        )
+        self.assertEqual(
+            inventory.equipment_lifespan_status(
+                {"equipment_type": "IMPRESORAS", "entry_date": "2020-01-01"},
+                today=today,
+            )["key"],
+            "unknown",
+        )
+
+    def test_room_inspections_keep_history_by_room_and_are_read_only_for_viewers(self):
+        self.client.get("/setup")
+        self.post(
+            "/setup",
+            {
+                "username": "admin",
+                "email": "admin@example.com",
+                "password": "secure-password-1",
+            },
+        )
+        self.assertEqual(self.login("admin", "secure-password-1").status_code, 302)
+
+        page = self.client.get("/habitaciones/verificacion")
+        self.assertEqual(page.status_code, 200)
+        self.assertIn(b"Verificaci\xc3\xb3n de habitaciones", page.data)
+        self.assertIn(b"room=114", page.data)
+        self.assertIn(b"room=206", page.data)
+        self.assertNotIn(b"room=113", page.data)
+        room_form_page = self.client.get("/habitaciones/verificacion?room=101")
+        self.assertIn(b"emergency_room_status", room_form_page.data)
+        self.assertIn(b"emergency_bath_status", room_form_page.data)
+        self.assertIn(b"supervisor-signature", room_form_page.data)
+        self.assertIn(b"/static/room-inspection.js", room_form_page.data)
+
+        signature = (
+            "data:image/png;base64,"
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/l3sAAAAASUVORK5CYII="
+        )
+        inspection = {
+            "room_number": "101",
+            "emergency_room_status": "Funciona",
+            "emergency_bath_status": "Funciona",
+            "tv_status": "Funciona",
+            "tv_remote_status": "No aplica",
+            "base_phone_status": "Funciona",
+            "observations": "Llamado de baño correcto.",
+            "supervisor_name": "Supervisión turno matutino",
+            "signature_data": signature,
+        }
+        invalid_inspection = dict(inspection)
+        invalid_inspection["tv_status"] = "Pendiente"
+        invalid_response = self.post(
+            "/habitaciones/verificacion", invalid_inspection
+        )
+        self.assertEqual(invalid_response.status_code, 200)
+        self.assertIn(b"Selecciona un resultado v\xc3\xa1lido", invalid_response.data)
+        first_save = self.post("/habitaciones/verificacion", dict(inspection))
+        self.assertEqual(first_save.status_code, 302)
+        second_inspection = dict(inspection)
+        second_inspection["tv_status"] = "No funciona"
+        second_inspection["observations"] = "La TV no enciende."
+        second_inspection["supervisor_name"] = "Supervisión turno vespertino"
+        self.assertEqual(
+            self.post("/habitaciones/verificacion", second_inspection).status_code,
+            302,
+        )
+
+        history = self.client.get("/habitaciones/verificacion?room=101")
+        self.assertEqual(history.status_code, 200)
+        self.assertIn(b"2 registros", history.data)
+        self.assertIn(b"Llamado de ba\xc3\xb1o correcto.", history.data)
+        self.assertIn(b"La TV no enciende.", history.data)
+        self.assertIn(b"Supervisi\xc3\xb3n turno matutino", history.data)
+        self.assertIn(b"Supervisi\xc3\xb3n turno vespertino", history.data)
+        self.assertIn(b"data:image/png;base64,", history.data)
+        empty_room = self.client.get("/habitaciones/verificacion?room=102")
+        self.assertIn(b"A\xc3\xban no hay verificaciones", empty_room.data)
+        self.assertEqual(
+            self.client.get("/habitaciones/verificacion?room=113").status_code,
+            404,
+        )
+        with inventory.app.app_context():
+            saved = inventory.get_db().execute(
+                "SELECT created_by, signature_png FROM room_inspections "
+                "WHERE room_number='101' ORDER BY id DESC LIMIT 1"
+            ).fetchone()
+        self.assertEqual(saved["created_by"], "admin")
+        self.assertTrue(saved["signature_png"].startswith(b"\x89PNG\r\n\x1a\n"))
+
+        self.post(
+            "/usuarios",
+            {
+                "username": "viewer",
+                "email": "viewer@example.com",
+                "password": "secure-password-3",
+                "role": "viewer",
+            },
+        )
+        self.post("/logout", {})
+        self.assertEqual(self.login("viewer", "secure-password-3").status_code, 302)
+        viewer_page = self.client.get("/habitaciones/verificacion?room=101")
+        self.assertEqual(viewer_page.status_code, 200)
+        self.assertIn(b"Tu perfil puede consultar el historial", viewer_page.data)
+        self.assertNotIn(b'data-room-inspection-form', viewer_page.data)
+        self.assertEqual(
+            self.post("/habitaciones/verificacion", inspection).status_code,
+            403,
+        )
 
     def test_user_profiles_permissions_password_and_history(self):
         self.client.get("/setup")
@@ -331,6 +475,7 @@ class InventoryFlowTests(unittest.TestCase):
         self.assertEqual(self.client.get("/administracion").status_code, 200)
         equipment_form = self.client.get("/equipos/nuevo")
         self.assertEqual(equipment_form.status_code, 200)
+        self.assertIn(b'id="notes" name="notes"', equipment_form.data)
         self.assertIn(b'name="invoice_number"', equipment_form.data)
         self.assertNotIn(b'name="invoice_file"', equipment_form.data)
         self.assertIn(b'id="equipment_type"', equipment_form.data)
@@ -341,7 +486,16 @@ class InventoryFlowTests(unittest.TestCase):
         self.assertIn(b'WINDOWS 11', equipment_form.data)
         self.assertIn(b'WINDOWS 10', equipment_form.data)
         self.assertIn(b'ANDROID', equipment_form.data)
-        self.assertIn(b'id="area-filter"', equipment_form.data)
+        self.assertIn(b'N/A" selected>N/A</option>', equipment_form.data)
+        self.assertIn(b'id="entry_date" name="entry_date" type="date"', equipment_form.data)
+        self.assertIn(b'id="area-search"', equipment_form.data)
+        self.assertIn(b'id="areas-options"', equipment_form.data)
+        self.assertNotIn(b'id="area-filter"', equipment_form.data)
+        self.assertIn(b'CELULARES', equipment_form.data)
+        self.assertIn(b'MONITOR', equipment_form.data)
+        self.assertIn(b'BOCINA GRANDSTREAM', equipment_form.data)
+        self.assertNotIn(b'Celulares', equipment_form.data)
+        self.assertNotIn(b'Bocina Grandstream', equipment_form.data)
         self.assertNotIn(b'id="invoice_number" name="invoice_number" value="" placeholder="Ej. 1234567890" required', equipment_form.data)
         self.assertNotIn(b'id="purchase_order_file" name="purchase_order_file" type="file" accept=".pdf,application/pdf" required', equipment_form.data)
         for field in (
@@ -353,6 +507,7 @@ class InventoryFlowTests(unittest.TestCase):
             "processor",
             "generation",
             "operating_system",
+            "entry_date",
         ):
             self.assertIn(f'name="{field}"'.encode(), equipment_form.data)
 
@@ -373,11 +528,13 @@ class InventoryFlowTests(unittest.TestCase):
             "operating_system": "WINDOWS 11",
             "serial_number": "SER-100",
             "name": "Laptop de prueba",
-            "area_id": "1",
+            "area_search": "Operaciones",
+            "entry_date": "2023-12-22",
             "warranty_expiration": "2027-12-01",
             "provider_id": "1",
             "assigned_to": "Ana",
             "status": "Activo",
+            "notes": "Revisar el cargador.",
         }
         missing_required_field = dict(equipment_data)
         missing_required_field.pop("processor")
@@ -402,6 +559,8 @@ class InventoryFlowTests(unittest.TestCase):
         self.assertEqual(equipment["invoice_number"], "")
         self.assertIsNone(equipment["invoice_file"])
         self.assertEqual(equipment["equipment_type"], "LAPTOP")
+        self.assertEqual(equipment["entry_date"], "2023-12-22")
+        self.assertEqual(equipment["notes"], "Revisar el cargador.")
         self.assertIsNone(equipment["purchase_order_file"])
         self.assertEqual(len(list(inventory.UPLOAD_FOLDER.iterdir())), 0)
         name_search = self.client.get("/?q=Laptop%20de%20prueba").data
@@ -423,6 +582,18 @@ class InventoryFlowTests(unittest.TestCase):
         self.assertIn("Persona asignada: Ana", qr_payload)
         self.assertEqual(self.client.get("/areas/1").status_code, 200)
         self.assertEqual(self.client.get("/proveedores/1").status_code, 200)
+        dashboard = self.client.get("/equipos/dashboard?area_id=1")
+        self.assertEqual(dashboard.status_code, 200)
+        self.assertNotIn(b'id="selected-area-count"', dashboard.data)
+        self.assertNotIn(b"Laptop de prueba", dashboard.data)
+        self.assertIn(b"Consulta por ubicaci\xc3\xb3n", dashboard.data)
+        area_dashboard = self.client.get("/equipos/consulta-ubicacion?area_id=1")
+        self.assertEqual(area_dashboard.status_code, 200)
+        self.assertIn(b'id="selected-area-count">1 equipo</span>', area_dashboard.data)
+        self.assertIn(b"Laptop de prueba", area_dashboard.data)
+        self.assertIn(b"SER-100", area_dashboard.data)
+        self.assertIn(b"lifetime-badge", area_dashboard.data)
+        self.assertNotIn(b"2023-12-22", area_dashboard.data)
 
         workbook_response = self.client.get("/exportar.xlsx")
         workbook = load_workbook(BytesIO(workbook_response.data), read_only=True)
@@ -469,6 +640,7 @@ class InventoryFlowTests(unittest.TestCase):
             "serial_number": "SER-200",
             "name": "Equipo de usuario estándar",
             "area_id": "1",
+            "entry_date": "2024-01-15",
             "warranty_expiration": "2028-01-15",
             "invoice_number": "FAC-002",
             "provider_id": "1",
@@ -510,12 +682,13 @@ class InventoryFlowTests(unittest.TestCase):
                 "assigned_to": "Luis",
                 "status": "Baja",
                 "retirement_reason": "Equipo obsoleto",
+                "notes": "Nota actualizada por mantenimiento.",
             },
         )
         self.assertEqual(response.status_code, 302)
         with inventory.app.app_context():
             updated = inventory.get_db().execute(
-                "SELECT model, serial_number, name, assigned_to, status, retirement_reason "
+                "SELECT model, serial_number, name, assigned_to, status, retirement_reason, notes "
                 "FROM equipment WHERE id=1"
             ).fetchone()
         self.assertEqual(updated["model"], "Modelo X")
@@ -523,6 +696,7 @@ class InventoryFlowTests(unittest.TestCase):
         self.assertEqual(updated["name"], "Laptop asignada")
         self.assertEqual(updated["status"], "Baja")
         self.assertEqual(updated["retirement_reason"], "Equipo obsoleto")
+        self.assertEqual(updated["notes"], "Nota actualizada por mantenimiento.")
         self.assertEqual(self.post("/equipos/1/eliminar", {}).status_code, 403)
         with inventory.app.app_context():
             unchanged_specs = inventory.get_db().execute(
@@ -538,6 +712,10 @@ class InventoryFlowTests(unittest.TestCase):
         self.assertIn(b"admin", history_page.data)
         self.assertIn(b"standard", history_page.data)
         self.assertIn("Nombre: Laptop de prueba \u2192 Laptop asignada".encode(), history_page.data)
+        self.assertIn(
+            "Notas y observaciones: Revisar el cargador. \u2192 Nota actualizada por mantenimiento.".encode(),
+            history_page.data,
+        )
         with inventory.app.app_context():
             baja_movement = inventory.get_db().execute(
                 "SELECT action, username, details FROM equipment_movements "
@@ -559,6 +737,11 @@ class InventoryFlowTests(unittest.TestCase):
         self.assertEqual(self.client.get("/equipos/1/historial").status_code, 403)
         self.assertEqual(self.client.get("/equipos/1/qr").status_code, 404)
         self.assertEqual(self.client.get("/equipos/2/qr").status_code, 200)
+        viewer_area_dashboard = self.client.get("/equipos/consulta-ubicacion?area_id=1")
+        self.assertEqual(viewer_area_dashboard.status_code, 200)
+        self.assertIn(b"Equipo de usuario est", viewer_area_dashboard.data)
+        self.assertNotIn(b"Laptop asignada", viewer_area_dashboard.data)
+        self.assertIn(b'id="selected-area-count">1 equipo</span>', viewer_area_dashboard.data)
         with inventory.app.app_context():
             active_purchase_order = inventory.get_db().execute(
                 "SELECT purchase_order_file FROM equipment WHERE serial_number='SER-200'"
@@ -804,7 +987,8 @@ class InventoryFlowTests(unittest.TestCase):
             "operating_system": "Windows 11",
             "serial_number": "SER-MANT-1",
             "name": "Laptop mantenimiento",
-            "area_id": "1",
+            "area_search": "Operaciones",
+            "entry_date": "2023-12-22",
             "warranty_expiration": "2027-12-01",
             "invoice_number": "FAC-MANT-1",
             "provider_id": "1",
@@ -828,6 +1012,7 @@ class InventoryFlowTests(unittest.TestCase):
                     "operating_system": "Windows 11",
                     "serial_number": "SER-MANT-1",
                     "invoice_number": "FAC-MANT-1",
+                    "entry_date": "2023-12-22",
                     "warranty_expiration": "2027-12-01",
                     "provider_id": "1",
                     "name": "Laptop mantenimiento",
