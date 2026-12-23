@@ -29,6 +29,13 @@ Consulta la dirección IPv4 de la computadora con `ipconfig` y abre `http://DIRE
 
 La clave de sesión se guarda de forma persistente en `.flask_secret_key` si no se define `SECRET_KEY` en el entorno. No subas ese archivo al repositorio.
 
+### Administración rápida en Windows
+
+- Ejecuta `iniciar_reiniciar.bat` para reiniciar únicamente la aplicación que escucha en el puerto `5000` y verla disponible en `0.0.0.0`.
+- Ejecuta `respaldar_bd.bat` para crear una copia de `inventario.db` en `backups/`. También puede indicar otra carpeta: `respaldar_bd.bat "D:\Respaldos\Inventario"`.
+- La retención predeterminada es de 30 días y puede cambiarse editando `RETENTION_DAYS` en `respaldar_bd.bat`.
+- Consulta `PROGRAMAR_RESPALDO_WINDOWS.txt` para configurar el respaldo diario automático en el Programador de tareas.
+
 ## Organización del código
 
 - `app.py`: configuración de Flask, rutas y funciones que validan y coordinan cada operación.
