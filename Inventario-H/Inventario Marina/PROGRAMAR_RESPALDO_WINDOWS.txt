@@ -1,0 +1,33 @@
+Respaldos diarios automaticos en Windows
+========================================
+
+1. Abra "Programador de tareas" (taskschd.msc).
+2. Seleccione "Crear tarea..." (no necesariamente "Tarea basica").
+3. Nombre: Respaldo diario Inventario Marina.
+4. En "Disparadores", agregue Uno por dia a la hora que prefiera.
+5. En "Acciones", seleccione "Iniciar un programa".
+   - Programa o script: C:\Windows\System32\cmd.exe
+   - Argumentos:
+     /d /c "C:\RUTA\A\Mis-inventary\Inventario-H\Inventario Marina\respaldar_bd.bat"
+   Reemplace C:\RUTA\A\Mis-inventary por la ruta real del proyecto.
+   Si la ruta contiene espacios, conserve las comillas externas mostradas.
+   Nota: respaldar_bd.bat hace una pausa al finalizar; para evitar que una tarea
+   programada quede esperando, cree una copia del BAT sin "pause" para la tarea
+   o use el BAT como esta y seleccione "Ejecutar independientemente de si el
+   usuario inicio sesion". Para automatizacion desatendida es recomendable
+   ejecutar respaldar_bd.py directamente:
+   Programa/script: RUTA\Python\python.exe
+   Argumentos:
+   "C:\RUTA\...\respaldar_bd.py" "C:\RUTA\...\inventario.db" "C:\RUTA\...\backups" 30
+6. "Iniciar en": la carpeta donde esta el proyecto.
+7. Marque "Ejecutar con los privilegios mas altos" solo si la carpeta/proyecto lo requiere.
+8. Habilite "Ejecutar tarea tan pronto como sea posible despues de una perdida de programacion".
+9. Prueba: pulse "Ejecutar" en el Programador y confirme que aparece backup_*.db
+   en la carpeta backups/ y que su tamanio es mayor que cero.
+
+Configuracion:
+- Carpeta predeterminada: backups\ dentro de la carpeta del proyecto.
+- Carpeta alternativa: pase una ruta como primer argumento al BAT, por ejemplo:
+  respaldar_bd.bat "D:\Respaldos\Inventario"
+- O defina INVENTORY_BACKUP_DIR en el entorno del usuario/equipo.
+- Conservacion predeterminada: 30 dias.
