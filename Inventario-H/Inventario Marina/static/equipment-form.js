@@ -41,13 +41,32 @@ if (equipmentStatus && retirementReasonGroup && retirementReason) {
 
 const equipmentType = document.getElementById("equipment_type");
 const contractField = document.getElementById("contract-field");
+const lineTelephoneField = document.getElementById("line-telephone-field");
+const lineTelephone = document.getElementById("line_telephone");
+const imeiField = document.getElementById("imei-field");
+const imei = document.getElementById("imei");
 
-if (equipmentType && contractField) {
+if (equipmentType) {
   const updateContractField = () => {
-    const isPhone = equipmentType.value.toUpperCase() === "CELULARES";
-    contractField.hidden = !isPhone;
-    if (!isPhone) {
-      document.getElementById("por_contrato").checked = false;
+    const type = equipmentType.value.toUpperCase();
+    const isCellular = type === "CELULARES";
+    const isMobile = isCellular || type === "TELEFONO";
+    if (contractField) {
+      contractField.hidden = !isCellular;
+      if (!isCellular) {
+        const contract = document.getElementById("por_contrato");
+        if (contract) contract.checked = false;
+      }
+    }
+    [lineTelephoneField, imeiField].forEach((field) => {
+      if (field) field.hidden = !isMobile;
+    });
+    [lineTelephone, imei].forEach((field) => {
+      if (field) field.required = isMobile;
+    });
+    if (!isMobile) {
+      if (lineTelephone) lineTelephone.value = "";
+      if (imei) imei.value = "";
     }
   };
 
