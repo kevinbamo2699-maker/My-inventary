@@ -341,6 +341,8 @@ def read_equipment_form(existing=None, admin=True):
         warranty_expiration = request.form.get("warranty_expiration", "").strip()
         invoice_number = request.form.get("invoice_number", "").strip()
         provider_id = request.form.get("provider_id", "")
+        line_telephone = request.form.get("line_telephone", "").strip()
+        imei = request.form.get("imei", "").strip()
         invoice_file = existing["invoice_file"] if existing else None
         purchase_order_file = existing["purchase_order_file"] if existing else None
         responsiva_file = existing["responsiva_file"] if existing else None
@@ -360,6 +362,8 @@ def read_equipment_form(existing=None, admin=True):
         warranty_expiration = existing["warranty_expiration"]
         invoice_number = existing["invoice_number"]
         provider_id = existing["provider_id"]
+        line_telephone = existing["line_telephone"] if "line_telephone" in existing.keys() else ""
+        imei = existing["imei"] if "imei" in existing.keys() else ""
         invoice_file = existing["invoice_file"]
         purchase_order_file = existing["purchase_order_file"]
         responsiva_file = existing["responsiva_file"]
@@ -395,6 +399,12 @@ def read_equipment_form(existing=None, admin=True):
         raise ValueError("Indica el motivo de baja del equipo.")
     if status != "Baja":
         retirement_reason = ""
+    is_mobile = equipment_type.upper() in ("CELULARES", "TELEFONO")
+    if is_mobile and (not line_telephone or not imei):
+        raise ValueError("Para celulares captura la línea telefónica y el IMEI.")
+    if not is_mobile:
+        line_telephone = ""
+        imei = ""
     if admin and (
         not model
         or not equipment_type
@@ -451,6 +461,8 @@ def read_equipment_form(existing=None, admin=True):
         "operating_system": operating_system,
         "serial_number": serial_number,
         "name": name,
+        "line_telephone": line_telephone,
+        "imei": imei,
         "notes": notes,
         "area_id": area_id,
         "entry_date": entry_date,
@@ -704,11 +716,60 @@ def logout():
 def index():
     """Muestra todos los equipos o, para visualización, solo los activos."""
     search_term = request.args.get("q", "").strip()
-    equipment = queries.list_equipment(
-        get_db(), active_only=g.user["role"] == "viewer"
+    db = get_db()
+    all_equipment = list(
+        queries.list_equipment(db, active_only=g.user["role"] == "viewer")
     )
+    equipment = list(all_equipment)
+    filter_values = {
+        "area": request.args.get("filter_area", "").strip(),
+        "type": request.args.get("filter_type", "").strip(),
+        "brand": request.args.get("filter_brand", "").strip(),
+        "entry_from": request.args.get("entry_from", "").strip(),
+        "entry_to": request.args.get("entry_to", "").strip(),
+        "expiration_from": request.args.get("expiration_from", "").strip(),
+        "expiration_to": request.args.get("expiration_to", "").strip(),
+        "status": request.args.get("filter_status", "").strip(),
+        "assigned": request.args.get("filter_assigned", "").strip(),
+    }
+    if search_term:
+        needle = search_term.casefold()
+        equipment = [
+            item for item in equipment
+            if needle in str(item["name"] or "").casefold()
+            or needle in str(item["serial_number"] or "").casefold()
+        ]
+    if filter_values["area"]:
+        equipment = [item for item in equipment if str(item["area_id"]) == filter_values["area"]]
+    if filter_values["type"]:
+        equipment = [item for item in equipment if str(item["equipment_type"]).casefold() == filter_values["type"].casefold()]
+    if filter_values["brand"]:
+        equipment = [item for item in equipment if str(item["brand"]).casefold() == filter_values["brand"].casefold()]
+    if filter_values["status"]:
+        equipment = [item for item in equipment if str(item["status"]).casefold() == filter_values["status"].casefold()]
+    if filter_values["assigned"]:
+        needle = filter_values["assigned"].casefold()
+        equipment = [item for item in equipment if needle in str(item["assigned_to"] or "").casefold()]
+    if filter_values["entry_from"]:
+        equipment = [item for item in equipment if str(item["entry_date"] or "") >= filter_values["entry_from"]]
+    if filter_values["entry_to"]:
+        equipment = [item for item in equipment if str(item["entry_date"] or "") <= filter_values["entry_to"]]
+    if filter_values["expiration_from"]:
+        equipment = [item for item in equipment if str(item["warranty_expiration"] or "") >= filter_values["expiration_from"]]
+    if filter_values["expiration_to"]:
+        equipment = [item for item in equipment if str(item["warranty_expiration"] or "") <= filter_values["expiration_to"]]
+
+    filter_options = {
+        "areas": db.execute("SELECT id, name FROM areas ORDER BY name").fetchall(),
+        "types": db.execute("SELECT DISTINCT equipment_type FROM equipment WHERE TRIM(equipment_type) != '' ORDER BY equipment_type").fetchall(),
+        "brands": db.execute("SELECT DISTINCT brand FROM equipment WHERE TRIM(brand) != '' ORDER BY brand").fetchall(),
+        "statuses": EQUIPMENT_STATUSES,
+    }
+    has_filters = bool(search_term or any(filter_values.values()))
     return render_template(
-        "index.html", equipment=equipment, search_term=search_term
+        "index.html", equipment=equipment, search_term=search_term,
+        filter_values=filter_values, filter_options=filter_options,
+        has_filters=has_filters, all_equipment=all_equipment
     )
 
 
@@ -1154,7 +1215,7 @@ def build_service_orders_pdf(db, orders):
             "WordTitle", parent=styles["Heading1"], fontName="Helvetica-Bold",
             fontSize=22, alignment=1, leading=24,
         ))
-        header = Table([[header_left, header_title]], colWidths=[3.8 * cm, 12.7 * cm])
+        header = Table([[header_left, header_title]], colWidths=[3.8 * cm, 12.7 * cm], hAlign="CENTER")
         header.setStyle(TableStyle([
             ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
             ("LEFTPADDING", (0, 0), (-1, -1), 0),
@@ -1163,17 +1224,16 @@ def build_service_orders_pdf(db, orders):
         flowables.extend([header, Spacer(1, 0.12 * cm), section_heading("DATOS DEL EQUIPO")])
 
         equipment_rows = [
-            [word_field("Equipo:", order["equipment_name"]), "", word_field("Folio:", order["folio"])],
-            [word_field("Marca:", order["brand"]), "", word_field("Fecha de Inicio:", order["start_date"])],
-            [word_field("Modelo:", order["model"]), "", word_field("Fecha de Término:", order["end_date"])],
-            [word_field("No. de Serie:", order["serial_number"]), "", word_field("Tiempo (hrs/min):", f"{order['duration_days']} día(s)")],
-            [word_field("No. del Inventario:", ""), "", word_field("Prioridad:", f"{order['priority']}")],
-            [word_field("Ubicación:", order["area_name"]), "", ""],
+            [word_field("Equipo:", order["equipment_name"]), word_field("Folio:", order["folio"])],
+            [word_field("Marca:", order["brand"]), word_field("Fecha de Inicio:", order["start_date"])],
+            [word_field("Modelo:", order["model"]), word_field("Fecha de Término:", order["end_date"])],
+            [word_field("No. de Serie:", order["serial_number"]), word_field("Tiempo (hrs/min):", f"{order['duration_days']} día(s)")],
+            [word_field("No. del Inventario:", ""), word_field("Prioridad:", f"{order['priority']}")],
+            [word_field("Ubicación:", order["area_name"]), ""],
         ]
-        equipment_table = word_table(equipment_rows, [5.8 * cm, 0.7 * cm, 10.0 * cm])
+        equipment_table = word_table(equipment_rows, [8.25 * cm, 8.25 * cm])
         equipment_table.setStyle(TableStyle([
-            ("LINEBELOW", (0, 0), (1, -1), 0.3, colors.grey),
-            ("LINEBELOW", (2, 0), (2, 4), 0.3, colors.grey),
+            ("GRID", (0, 0), (-1, -1), 0.3, colors.grey),
             ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
         ]))
         flowables.append(equipment_table)
@@ -1190,18 +1250,27 @@ def build_service_orders_pdf(db, orders):
             ["", Paragraph(f"{corrective} Mantenimiento Correctivo", word_value_style), Paragraph(f"{other} Otro:", word_value_style)],
             ["", "", Paragraph(f"{installation} Instalación", word_value_style)],
         ]
-        flowables.extend([Spacer(1, 0.08 * cm), word_table(service_rows, [3.8 * cm, 6.4 * cm, 6.3 * cm])])
+        service_table = word_table(service_rows, [3.8 * cm, 6.35 * cm, 6.35 * cm])
+        service_table.setStyle(TableStyle([
+            ("GRID", (0, 0), (-1, -1), 0.3, colors.grey),
+        ]))
+        flowables.extend([Spacer(1, 0.08 * cm), service_table, Spacer(1, 0.08 * cm)])
 
-        flowables.extend([
-            Spacer(1, 0.08 * cm),
-            Paragraph(f"<b>Situación Reportada:</b> {text(order['reported_failure'])}", word_value_style),
-            Spacer(1, 0.05 * cm),
-            Paragraph(f"<b>Situación Detectada:</b> {text(order['diagnosis'])}", word_value_style),
-            Spacer(1, 0.08 * cm),
-            Paragraph("<b>Descripción del Servicio realizado:</b>", word_label_style),
-            Paragraph(text(order["diagnosis"]), word_value_style),
-            Spacer(1, 0.08 * cm),
-        ])
+        information_rows = [
+            [Paragraph("<b>Situación Reportada</b>", word_label_style), Paragraph(text(order["reported_failure"]), word_value_style)],
+            [Paragraph("<b>Situación Detectada</b>", word_label_style), Paragraph(text(order["diagnosis"]), word_value_style)],
+            [Paragraph("<b>Descripción del Servicio realizado</b>", word_label_style), Paragraph(text(order["diagnosis"]), word_value_style)],
+        ]
+        information_table = word_table(information_rows, [4.8 * cm, 11.7 * cm])
+        information_table.setStyle(TableStyle([
+            ("GRID", (0, 0), (-1, -1), 0.4, colors.black),
+            ("BACKGROUND", (0, 0), (0, -1), colors.HexColor("#edf3f6")),
+            ("VALIGN", (0, 0), (-1, -1), "TOP"),
+            ("TOPPADDING", (0, 0), (-1, -1), 4),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+        ]))
+        flowables.append(information_table)
+        flowables.append(Spacer(1, 0.08 * cm))
         condition = order["equipment_condition"] or ""
         state_rows = [[
             Paragraph("Estado Final:", word_label_style),
@@ -1210,9 +1279,19 @@ def build_service_orders_pdf(db, orders):
             Paragraph(f"{'[X]' if condition == 'Fuera de servicio' else '[ ]'} Fuera de Servicio", word_value_style),
         ]]
         flowables.append(word_table(state_rows, [3.0 * cm, 4.16 * cm, 4.16 * cm, 5.18 * cm]))
+        recommendations = word_table(
+            [[Paragraph("<b>Recomendaciones al Usuario</b>", word_label_style),
+              Paragraph(text(order["recommendations"]), word_value_style)]],
+            [4.8 * cm, 11.7 * cm],
+        )
+        recommendations.setStyle(TableStyle([
+            ("GRID", (0, 0), (-1, -1), 0.4, colors.black),
+            ("BACKGROUND", (0, 0), (0, -1), colors.HexColor("#edf3f6")),
+            ("VALIGN", (0, 0), (-1, -1), "TOP"),
+        ]))
         flowables.extend([
             Spacer(1, 0.08 * cm),
-            Paragraph(f"<b>Recomendaciones al Usuario:</b> {text(order['recommendations'])}", word_value_style),
+            recommendations,
             Spacer(1, 0.08 * cm),
             section_heading("REFACCIONES, MATERIAL, INSUMOS, ACCESORIOS UTILIZADOS"),
         ])
@@ -1270,10 +1349,10 @@ def build_service_orders_pdf(db, orders):
             output,
             pagesize=letter,
             title="Orden de servicio",
-            leftMargin=2.54 * cm,
-            rightMargin=2.54 * cm,
-            topMargin=2.54 * cm,
-            bottomMargin=2.54 * cm,
+            leftMargin=1.5 * cm,
+            rightMargin=1.5 * cm,
+            topMargin=1.5 * cm,
+            bottomMargin=1.5 * cm,
         )
         document.build(detail_flowables(orders[0]))
     else:
@@ -1281,10 +1360,10 @@ def build_service_orders_pdf(db, orders):
             output,
             pagesize=letter,
             title="Órdenes de servicio",
-            leftMargin=2.54 * cm,
-            rightMargin=2.54 * cm,
-            topMargin=2.54 * cm,
-            bottomMargin=2.54 * cm,
+            leftMargin=1.5 * cm,
+            rightMargin=1.5 * cm,
+            topMargin=1.5 * cm,
+            bottomMargin=1.5 * cm,
         )
         stories = []
         for index, order in enumerate(orders):
