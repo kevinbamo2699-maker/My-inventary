@@ -23,6 +23,13 @@ def initialize_schema(db):
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             name TEXT NOT NULL UNIQUE
         );
+        CREATE TABLE IF NOT EXISTS usuario_areas_mantenimiento (
+            usuario_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            area_id INTEGER NOT NULL REFERENCES areas(id) ON DELETE CASCADE,
+            PRIMARY KEY (usuario_id, area_id)
+        );
+        CREATE INDEX IF NOT EXISTS idx_usuario_areas_mantenimiento_area
+            ON usuario_areas_mantenimiento(area_id);
         CREATE TABLE IF NOT EXISTS providers (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             name TEXT NOT NULL UNIQUE
@@ -240,6 +247,32 @@ def initialize_schema(db):
         db.execute(
             "ALTER TABLE service_orders ADD COLUMN received_signature TEXT NOT NULL DEFAULT ''"
         )
+    existing_order_columns = {
+        row[1] for row in db.execute("PRAGMA table_info(service_orders)").fetchall()
+    }
+    if "fecha_programada" not in existing_order_columns:
+        db.execute("ALTER TABLE service_orders ADD COLUMN fecha_programada TEXT")
+    if "area_id" not in existing_order_columns:
+        db.execute("ALTER TABLE service_orders ADD COLUMN area_id INTEGER")
+    if "usuario_asignado_id" not in existing_order_columns:
+        db.execute("ALTER TABLE service_orders ADD COLUMN usuario_asignado_id INTEGER")
+    existing_order_columns = {
+        row[1] for row in db.execute("PRAGMA table_info(service_orders)").fetchall()
+    }
+    if "fecha_completada" not in existing_order_columns:
+        db.execute("ALTER TABLE service_orders ADD COLUMN fecha_completada TEXT")
+    if "updated_at" not in existing_order_columns:
+        db.execute("ALTER TABLE service_orders ADD COLUMN updated_at TEXT")
+    db.execute(
+        """
+        UPDATE service_orders
+        SET area_id = COALESCE(area_id, (
+            SELECT id FROM areas WHERE name = service_orders.area_name LIMIT 1
+        )),
+        usuario_asignado_id = COALESCE(usuario_asignado_id, technician_user_id)
+        WHERE area_id IS NULL OR usuario_asignado_id IS NULL
+        """
+    )
 
 
 # Usuarios
@@ -439,6 +472,46 @@ def delete_equipment(db, equipment_id):
 
 
 # Mantenimiento
+def list_user_maintenance_areas(db, user_id):
+    return db.execute(
+        """
+        SELECT a.id, a.name
+        FROM usuario_areas_mantenimiento ua
+        JOIN areas a ON a.id = ua.area_id
+        WHERE ua.usuario_id = ?
+        ORDER BY a.name
+        """,
+        (user_id,),
+    ).fetchall()
+
+
+def set_user_maintenance_areas(db, user_id, area_ids):
+    db.execute(
+        "DELETE FROM usuario_areas_mantenimiento WHERE usuario_id = ?",
+        (user_id,),
+    )
+    db.executemany(
+        """
+        INSERT OR IGNORE INTO usuario_areas_mantenimiento (usuario_id, area_id)
+        VALUES (?, ?)
+        """,
+        [(user_id, int(area_id)) for area_id in area_ids],
+    )
+
+
+def list_users_for_maintenance_area(db, area_id):
+    return db.execute(
+        """
+        SELECT u.id, u.username, u.role
+        FROM usuario_areas_mantenimiento ua
+        JOIN users u ON u.id = ua.usuario_id
+        WHERE ua.area_id = ? AND u.is_active = 1
+        ORDER BY u.username
+        """,
+        (area_id,),
+    ).fetchall()
+
+
 def next_service_order_folio(db, date_prefix):
     prefix = f"OS-{date_prefix}-"
     row = db.execute(
@@ -461,14 +534,14 @@ def insert_service_order(db, values):
              start_date, end_date, duration_days, priority, service_types,
              reported_failure, diagnosis, equipment_condition, recommendations,
              technician_user_id, technician_name, received_by, received_signature, created_at,
-             created_by, status)
+             created_by, status, fecha_programada, area_id, usuario_asignado_id)
         VALUES
             (:folio, :equipment_id, :equipment_type, :brand, :model, :serial_number,
              :area_name, :assigned_to, :equipment_status, :equipment_name,
              :start_date, :end_date, :duration_days, :priority, :service_types,
              :reported_failure, :diagnosis, :equipment_condition, :recommendations,
              :technician_user_id, :technician_name, :received_by, :received_signature, :created_at,
-             :created_by, :status)
+             :created_by, :status, :fecha_programada, :area_id, :usuario_asignado_id)
         """,
         values,
     )
@@ -524,8 +597,19 @@ def _service_order_filter_clause(filters):
     return where, params
 
 
-def list_service_orders(db, filters=None):
+def list_service_orders(db, filters=None, allowed_area_names=None):
     where, params = _service_order_filter_clause(filters)
+    scope_clauses = []
+    if allowed_area_names is not None:
+        if allowed_area_names:
+            placeholders = ",".join("?" for _ in allowed_area_names)
+            scope_clauses.append(f"o.area_name IN ({placeholders})")
+            params.extend(allowed_area_names)
+        else:
+            scope_clauses.append("0")
+    if scope_clauses:
+        scope_where = " AND ".join(scope_clauses)
+        where = f"{where} AND {scope_where}" if where else f"WHERE {scope_where}"
     return db.execute(
         f"""
         SELECT o.*, COUNT(m.id) AS material_count
@@ -589,12 +673,20 @@ def list_service_order_filter_options(db):
     }
 
 
-def service_order_dashboard(db, area_name=None):
+def service_order_dashboard(db, area_name=None, allowed_area_names=None):
+    clauses = []
     params = []
-    where = ""
+    if allowed_area_names is not None:
+        if allowed_area_names:
+            placeholders = ",".join("?" for _ in allowed_area_names)
+            clauses.append(f"area_name IN ({placeholders})")
+            params.extend(allowed_area_names)
+        else:
+            clauses.append("0")
     if area_name:
-        where = "WHERE area_name = ?"
+        clauses.append("area_name = ?")
         params.append(area_name)
+    where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
 
     counts = db.execute(
         f"""
@@ -608,8 +700,19 @@ def service_order_dashboard(db, area_name=None):
         params,
     ).fetchone()
 
-    scoped_and = "AND area_name = ?" if area_name else ""
-    scoped_params = [area_name] if area_name else []
+    scoped_clauses = []
+    scoped_params = []
+    if allowed_area_names is not None:
+        if allowed_area_names:
+            placeholders = ",".join("?" for _ in allowed_area_names)
+            scoped_clauses.append(f"area_name IN ({placeholders})")
+            scoped_params.extend(allowed_area_names)
+        else:
+            scoped_clauses.append("0")
+    if area_name:
+        scoped_clauses.append("area_name = ?")
+        scoped_params.append(area_name)
+    scoped_and = (" AND " + " AND ".join(scoped_clauses)) if scoped_clauses else ""
     pending_orders = db.execute(
         f"""
         SELECT * FROM service_orders
@@ -640,17 +743,21 @@ def service_order_dashboard(db, area_name=None):
         "pending_orders": pending_orders,
         "done_orders": done_orders,
         "recent_orders": recent_orders,
-        "areas": [
-            row[0]
-            for row in db.execute(
-                """
-                SELECT DISTINCT area_name
-                FROM service_orders
-                WHERE area_name IS NOT NULL AND area_name != ''
-                ORDER BY area_name
-                """
-            ).fetchall()
-        ],
+        "areas": (
+            list(allowed_area_names)
+            if allowed_area_names is not None
+            else [
+                row[0]
+                for row in db.execute(
+                    """
+                    SELECT DISTINCT area_name
+                    FROM service_orders
+                    WHERE area_name IS NOT NULL AND area_name != ''
+                    ORDER BY area_name
+                    """
+                ).fetchall()
+            ]
+        ),
     }
 
 
@@ -671,7 +778,10 @@ def update_service_order(db, service_order_id, values):
             recommendations=:recommendations, received_by=:received_by,
             received_signature=:received_signature,
             technician_user_id=:technician_user_id,
-            technician_name=:technician_name
+            technician_name=:technician_name,
+            usuario_asignado_id=:usuario_asignado_id,
+            area_id=:area_id,
+            fecha_programada=:fecha_programada
         WHERE id=:id
         """,
         dict(values, id=service_order_id),
@@ -679,10 +789,19 @@ def update_service_order(db, service_order_id, values):
 
 
 def set_service_order_status(db, service_order_id, status):
-    db.execute(
-        "UPDATE service_orders SET status = ? WHERE id = ?",
-        (status, service_order_id),
-    )
+    from datetime import date, datetime
+    now = datetime.now().astimezone().isoformat(timespec="seconds")
+    today = date.today().isoformat()
+    if status == "Hecha":
+        db.execute(
+            "UPDATE service_orders SET status=?, fecha_completada=COALESCE(fecha_completada, ?), updated_at=? WHERE id=?",
+            (status, today, now, service_order_id),
+        )
+    else:
+        db.execute(
+            "UPDATE service_orders SET status=?, fecha_completada=NULL, updated_at=? WHERE id=?",
+            (status, now, service_order_id),
+        )
 
 
 def delete_service_order(db, service_order_id):
