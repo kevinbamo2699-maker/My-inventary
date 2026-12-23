@@ -23,6 +23,14 @@
             <label class="form-check-label" for="por_contrato">Por Contrato</label>
           </div>
         </div>
+        <div class="col-md-6 mobile-field" id="line-telephone-field" {% if not item or item.equipment_type|upper not in ['CELULARES', 'TELEFONO'] %}hidden{% endif %}>
+          <label class="form-label" for="line_telephone">Línea telefónica *</label>
+          <input class="form-control" id="line_telephone" name="line_telephone" value="{{ request.form.get('line_telephone', item.line_telephone if item else '') }}" {% if item and item.equipment_type|upper in ['CELULARES', 'TELEFONO'] %}required{% endif %}>
+        </div>
+        <div class="col-md-6 mobile-field" id="imei-field" {% if not item or item.equipment_type|upper not in ['CELULARES', 'TELEFONO'] %}hidden{% endif %}>
+          <label class="form-label" for="imei">IMEI *</label>
+          <input class="form-control" id="imei" name="imei" value="{{ request.form.get('imei', item.imei if item else '') }}" {% if item and item.equipment_type|upper in ['CELULARES', 'TELEFONO'] %}required{% endif %}>
+        </div>
         {% endif %}
         <div class="col-md-6"><label class="form-label" for="brand">Marca *</label><input class="form-control" id="brand" name="brand" value="{{ item.brand if item else '' }}" required></div>
         <div class="col-md-6"><label class="form-label" for="model">Modelo *</label><input class="form-control" id="model" name="model" value="{{ item.model if item else '' }}" required></div>
