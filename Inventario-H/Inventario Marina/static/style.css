@@ -201,6 +201,111 @@ h1, h2, h3, .navbar-brand { font-family: "Inter", "Segoe UI", sans-serif; }
 .equipment-result-count.standalone { text-align: right; }
 .clear-all-filter { color: #0b698e; font-size: .82rem; font-weight: 700; }
 
+.maintenance-area-tabs {
+  display: flex;
+  gap: .45rem;
+  overflow-x: auto;
+  padding-bottom: .15rem;
+}
+.maintenance-area-chip {
+  align-items: center;
+  background: white;
+  border: 1px solid #bfd0d8;
+  border-radius: 999px;
+  color: #36576c;
+  display: inline-flex;
+  flex: 0 0 auto;
+  font-size: .82rem;
+  gap: .42rem;
+  padding: .38rem .68rem;
+  text-decoration: none;
+}
+.maintenance-area-chip span {
+  background: #edf3f6;
+  border-radius: 999px;
+  font-size: .72rem;
+  padding: .08rem .38rem;
+}
+.maintenance-area-chip:hover,
+.maintenance-area-chip.active {
+  background: var(--sky-dark);
+  border-color: var(--sky-dark);
+  color: white;
+}
+.maintenance-area-chip.active span,
+.maintenance-area-chip:hover span { background: rgba(255,255,255,.18); }
+
+.maintenance-calendar-layout { display: grid; gap: 1rem; grid-template-columns: 240px minmax(0,1fr); }
+.maintenance-pending-panel { background: white; border: 1px solid #d8e2e7; border-radius: .75rem; padding: .75rem; }
+.maintenance-pending-panel.collapsed { display: none; }
+.maintenance-calendar-layout:has(.maintenance-pending-panel.collapsed) { grid-template-columns: minmax(0,1fr); }
+.pending-equipment { background: #f7fafb; border: 1px solid #d8e2e7; border-radius: .55rem; display: block; margin-bottom: .45rem; padding: .5rem; text-align: left; width: 100%; }
+.pending-equipment small { color: #557181; display: block; }
+.maintenance-calendar-main { min-width: 0; }
+.maintenance-calendar-grid { background: white; border: 1px solid #d8e2e7; border-radius: .75rem; display: grid; grid-template-columns: repeat(7,minmax(0,1fr)); overflow: hidden; }
+.calendar-weekday { background: #edf4f7; border-bottom: 1px solid #d8e2e7; font-size: .72rem; font-weight: 700; padding: .45rem; text-align: center; text-transform: uppercase; }
+.calendar-day { border-bottom: 1px solid #edf1f3; border-right: 1px solid #edf1f3; min-height: 105px; padding: .35rem; }
+.calendar-day.outside { background: #f7f9fa; color: #91a0a8; }
+.calendar-day-number { font-size: .72rem; font-weight: 700; margin-bottom: .25rem; }
+.calendar-day.selectable-day { position: relative; }
+.calendar-program-hint {
+  bottom: .25rem;
+  color: #176889;
+  font-size: .68rem;
+  font-weight: 700;
+  left: .35rem;
+  opacity: 0;
+  position: absolute;
+  transition: opacity 160ms ease;
+}
+.calendar-day.selectable-day:hover .calendar-program-hint { opacity: 1; }
+.calendar-event { border: 0; border-left: 3px solid #176889; border-radius: .35rem; display: block; font-size: .68rem; margin-bottom: .22rem; overflow: hidden; padding: .25rem; text-align: left; text-overflow: ellipsis; white-space: nowrap; width: 100%; }
+.calendar-event.status-activa { background: #fff1cf; border-left-color: #b7791f; }
+.calendar-event.status-hecha { background: #dff3e6; border-left-color: #267c4a; }
+.calendar-event.status-archivada { background: #edf0f2; border-left-color: #6c757d; }
+.maintenance-schedule-dialog { border: 1px solid #d8e2e7; border-radius: .75rem; max-width: 520px; padding: 1rem; width: calc(100% - 2rem); }
+.maintenance-schedule-dialog::backdrop { background: rgba(4,37,53,.48); }
+.schedule-area-options,
+.schedule-equipment-options {
+  display: grid;
+  gap: .35rem;
+  grid-template-columns: repeat(2,minmax(0,1fr));
+  max-height: 150px;
+  overflow-y: auto;
+}
+.schedule-check {
+  align-items: center;
+  background: #f7fafb;
+  border: 1px solid #d8e2e7;
+  border-radius: .45rem;
+  display: flex;
+  font-size: .82rem;
+  gap: .35rem;
+  padding: .45rem;
+}
+.schedule-check small { color: #557181; }
+@media (max-width:575.98px){
+  .schedule-area-options,.schedule-equipment-options { grid-template-columns:1fr; }
+}
+.maintenance-calendar-toast { background: #073146; border-radius: .55rem; bottom: 1rem; color: white; opacity: 0; padding: .65rem .85rem; pointer-events: none; position: fixed; right: 1rem; transform: translateY(.5rem); transition: .2s; z-index: 2000; }
+.maintenance-calendar-toast.show { opacity: 1; transform: translateY(0); }
+.progress-semaphore {
+  border-radius: 999px;
+  display: inline-block;
+  font-size: .72rem;
+  font-weight: 700;
+  margin: .25rem 0;
+  padding: .22rem .55rem;
+}
+.progress-semaphore.semaphore-green { background: #dff3e6; color: #267c4a; }
+.progress-semaphore.semaphore-amber { background: #fff1cf; color: #946200; }
+.progress-semaphore.semaphore-red { background: #f8d7da; color: #a12834; }
+@media (max-width: 767.98px) {
+  .maintenance-calendar-layout { grid-template-columns: 1fr; }
+  .maintenance-pending-panel { max-height: 220px; overflow-y: auto; }
+  .maintenance-calendar-grid { grid-template-columns: repeat(7,minmax(82px,1fr)); overflow-x: auto; }
+}
+
 @media (max-width: 767.98px) {
   .equipment-search-control { flex-basis: 100%; min-width: 0; }
   .quick-filter-pills { width: 100%; }
