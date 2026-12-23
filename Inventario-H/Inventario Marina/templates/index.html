@@ -13,22 +13,103 @@
   </div>
   {% endif %}
 </div>
-{# El filtro se envía por GET para que la búsqueda pueda compartirse en la URL. #}
-<form class="search-card mb-4" method="get" action="{{ url_for('index') }}">
+{# Los filtros se pueden agregar o quitar para personalizar la búsqueda. #}
+<form class="search-card mb-4" id="equipment-filter-form" method="get" action="{{ url_for('index') }}">
   <div class="row g-2 align-items-end">
-    <div class="col-md-9">
+    <div class="col-lg-8">
       <label class="form-label mb-1" for="equipment-search">Buscar por número de serie o nombre</label>
       <input class="form-control" id="equipment-search" name="q" value="{{ search_term }}" maxlength="100" placeholder="Ej. SER-100 o Laptop">
     </div>
-    <div class="col-md-3 d-flex gap-2">
+    <div class="col-lg-4 d-flex gap-2">
       <button class="btn btn-primary flex-grow-1" type="submit">Buscar</button>
-      {% if search_term %}<a class="btn btn-outline-primary" href="{{ url_for('index') }}">Limpiar</a>{% endif %}
-    </div>
-    <div class="col-12">
-      <small id="search-result-count" class="form-text text-secondary" role="status" aria-live="polite"></small>
+      {% if has_filters %}<a class="btn btn-outline-primary" href="{{ url_for('index') }}">Limpiar</a>{% endif %}
     </div>
   </div>
+  <hr>
+  <div class="d-flex flex-wrap gap-2 align-items-end mb-3">
+    <div>
+      <label class="form-label mb-1" for="available-filter">Agregar filtro</label>
+      <select class="form-select" id="available-filter">
+        <option value="">Selecciona un filtro</option>
+        <option value="area">Área</option>
+        <option value="type">Tipo de equipo</option>
+        <option value="brand">Marca</option>
+        <option value="entry">Fecha de ingreso</option>
+        <option value="expiration">Fecha de vencimiento</option>
+        <option value="status">Estatus</option>
+        <option value="assigned">Persona asignada</option>
+      </select>
+    </div>
+    <button class="btn btn-outline-primary" id="add-equipment-filter" type="button">Agregar</button>
+  </div>
+  <div class="row g-3" id="custom-equipment-filters">
+    <div class="col-md-4 equipment-filter" data-filter="area" {% if not filter_values.area %}hidden{% endif %}>
+      <div class="d-flex justify-content-between"><label class="form-label" for="filter-area">Área</label><button class="btn-close remove-equipment-filter" type="button" aria-label="Quitar filtro"></button></div>
+      <select class="form-select" id="filter-area" name="filter_area">
+        <option value="">Todas</option>
+        {% for area in filter_options.areas %}<option value="{{ area.id }}" {% if filter_values.area == area.id|string %}selected{% endif %}>{{ area.name }}</option>{% endfor %}
+      </select>
+    </div>
+    <div class="col-md-4 equipment-filter" data-filter="type" {% if not filter_values.type %}hidden{% endif %}>
+      <div class="d-flex justify-content-between"><label class="form-label" for="filter-type">Tipo de equipo</label><button class="btn-close remove-equipment-filter" type="button" aria-label="Quitar filtro"></button></div>
+      <select class="form-select" id="filter-type" name="filter_type">
+        <option value="">Todos</option>
+        {% for row in filter_options.types %}<option value="{{ row.equipment_type }}" {% if filter_values.type|lower == row.equipment_type|lower %}selected{% endif %}>{{ row.equipment_type }}</option>{% endfor %}
+      </select>
+    </div>
+    <div class="col-md-4 equipment-filter" data-filter="brand" {% if not filter_values.brand %}hidden{% endif %}>
+      <div class="d-flex justify-content-between"><label class="form-label" for="filter-brand">Marca</label><button class="btn-close remove-equipment-filter" type="button" aria-label="Quitar filtro"></button></div>
+      <select class="form-select" id="filter-brand" name="filter_brand">
+        <option value="">Todas</option>
+        {% for row in filter_options.brands %}<option value="{{ row.brand }}" {% if filter_values.brand|lower == row.brand|lower %}selected{% endif %}>{{ row.brand }}</option>{% endfor %}
+      </select>
+    </div>
+    <div class="col-md-6 equipment-filter" data-filter="entry" {% if not (filter_values.entry_from or filter_values.entry_to) %}hidden{% endif %}>
+      <div class="d-flex justify-content-between"><label class="form-label">Fecha de ingreso</label><button class="btn-close remove-equipment-filter" type="button" aria-label="Quitar filtro"></button></div>
+      <div class="d-flex gap-2"><input class="form-control" name="entry_from" type="date" value="{{ filter_values.entry_from }}" aria-label="Ingreso desde"><input class="form-control" name="entry_to" type="date" value="{{ filter_values.entry_to }}" aria-label="Ingreso hasta"></div>
+    </div>
+    <div class="col-md-6 equipment-filter" data-filter="expiration" {% if not (filter_values.expiration_from or filter_values.expiration_to) %}hidden{% endif %}>
+      <div class="d-flex justify-content-between"><label class="form-label">Fecha de vencimiento</label><button class="btn-close remove-equipment-filter" type="button" aria-label="Quitar filtro"></button></div>
+      <div class="d-flex gap-2"><input class="form-control" name="expiration_from" type="date" value="{{ filter_values.expiration_from }}" aria-label="Vencimiento desde"><input class="form-control" name="expiration_to" type="date" value="{{ filter_values.expiration_to }}" aria-label="Vencimiento hasta"></div>
+    </div>
+    <div class="col-md-4 equipment-filter" data-filter="status" {% if not filter_values.status %}hidden{% endif %}>
+      <div class="d-flex justify-content-between"><label class="form-label" for="filter-status">Estatus</label><button class="btn-close remove-equipment-filter" type="button" aria-label="Quitar filtro"></button></div>
+      <select class="form-select" id="filter-status" name="filter_status">
+        <option value="">Todos</option>
+        {% for status in filter_options.statuses %}<option value="{{ status }}" {% if filter_values.status|lower == status|lower %}selected{% endif %}>{{ status }}</option>{% endfor %}
+      </select>
+    </div>
+    <div class="col-md-4 equipment-filter" data-filter="assigned" {% if not filter_values.assigned %}hidden{% endif %}>
+      <div class="d-flex justify-content-between"><label class="form-label" for="filter-assigned">Persona asignada</label><button class="btn-close remove-equipment-filter" type="button" aria-label="Quitar filtro"></button></div>
+      <input class="form-control" id="filter-assigned" name="filter_assigned" value="{{ filter_values.assigned }}" placeholder="Nombre o parte del nombre">
+    </div>
+  </div>
+  <small id="search-result-count" class="form-text text-secondary d-block mt-3" role="status" aria-live="polite">{{ equipment|length }} equipo(s) encontrado(s).</small>
 </form>
+<script>
+document.addEventListener("DOMContentLoaded", () => {
+  const available = document.getElementById("available-filter");
+  const addButton = document.getElementById("add-equipment-filter");
+  const filters = document.getElementById("custom-equipment-filters");
+  const showFilter = (type) => {
+    const filter = filters.querySelector(`[data-filter="${type}"]`);
+    if (filter) filter.hidden = false;
+  };
+  addButton.addEventListener("click", () => {
+    if (available.value) {
+      showFilter(available.value);
+      available.value = "";
+    }
+  });
+  filters.addEventListener("click", (event) => {
+    const remove = event.target.closest(".remove-equipment-filter");
+    if (!remove) return;
+    const filter = remove.closest(".equipment-filter");
+    filter.hidden = true;
+    filter.querySelectorAll("input, select").forEach((control) => control.value = "");
+  });
+});
+</script>
 <div class="table-card">
   {% if equipment %}
   {# La tabla resume el inventario; los botones se muestran según los permisos. #}
@@ -73,6 +154,12 @@
     </table>
   </div>
   {% else %}
+  <div hidden>
+    {% for catalog_item in all_equipment %}
+    <span data-name="{{ catalog_item.name|lower }}" data-serial="{{ catalog_item.serial_number|lower }}"></span>
+    {% endfor %}
+  </div>
+  <table class="table d-none"><tbody><tr id="search-no-results" hidden></tr></tbody></table>
   <div class="empty-state"><div class="empty-icon">＋</div><h2 class="h5">{% if search_term %}No se encontraron equipos{% else %}Aún no hay equipos{% endif %}</h2><p class="text-secondary mb-0">{% if search_term %}No hay resultados para "{{ search_term }}".{% else %}Agrega el primer equipo para comenzar el inventario.{% endif %}</p></div>
   {% endif %}
 </div>
