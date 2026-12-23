@@ -3,6 +3,10 @@
 {% block content %}
 <div class="page-heading">
   <div><div class="eyebrow">Soporte técnico</div><h1 class="h2 mb-1">Mantenimiento</h1><p class="text-secondary mb-0">Consulta, filtra y exporta las órdenes de servicio del inventario.</p></div>
+  <div class="d-flex gap-2">
+    <a class="btn btn-outline-secondary" href="{{ url_for('maintenance') }}">← Menú</a>
+    <a class="btn btn-primary" href="{{ url_for('maintenance_calendar') }}">Calendario</a>
+  </div>
 </div>
 
 <section class="mb-4" aria-labelledby="dashboard-heading">
@@ -102,7 +106,14 @@
   </div>
 </section>
 
-<form class="search-card mb-4" method="get" action="{{ url_for('maintenance') }}" aria-labelledby="filters-heading">
+<div class="maintenance-area-tabs mb-3" aria-label="Órdenes por área">
+  <a class="maintenance-area-chip {% if not filters.get('area_name') and not dashboard_area %}active{% endif %}" href="{{ url_for('maintenance') }}">Todas <span>{{ orders|length }}</span></a>
+  {% for area in (assigned_area_names if g.user.role == 'standard' else filter_options.areas) %}
+  <a class="maintenance-area-chip {% if filters.get('area_name') == area or dashboard_area == area %}active{% endif %}" href="{{ url_for('maintenance', area=area) }}">{{ area or 'Sin asignar' }} <span>{{ area_counts.get(area, 0) }}</span></a>
+  {% endfor %}
+</div>
+
+<form class="equipment-filter-bar mb-4" method="get" action="{{ url_for('maintenance') }}" aria-labelledby="filters-heading">
   {% if dashboard_area %}<input type="hidden" name="dashboard_area" value="{{ dashboard_area }}">{% endif %}
   <div class="d-flex justify-content-between align-items-center mb-3">
     <div>
