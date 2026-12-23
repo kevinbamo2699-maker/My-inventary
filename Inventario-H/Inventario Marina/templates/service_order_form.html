@@ -97,7 +97,21 @@
     <section class="form-section">
       <h2 class="h6">Entrega del equipo</h2>
       <div class="row g-3">
-        <div class="col-md-6"><label class="form-label" for="technician_name">Técnico de soporte</label><input class="form-control" id="technician_name" value="{{ order.technician_name if order else g.user.username }}" readonly></div>
+        <div class="col-md-6">
+          <label class="form-label" for="technician_user_id">Técnico de soporte</label>
+          {% if order %}
+          <input class="form-control" id="technician_name" value="{{ order.technician_name or 'Sin asignar' }}" readonly>
+          {% elif maintenance_technicians %}
+          <select class="form-select" id="technician_user_id" name="technician_user_id">
+            {% for technician in maintenance_technicians %}
+            <option value="{{ technician.id }}" {% if technician.id == g.user.id %}selected{% endif %}>{{ technician.username }}</option>
+            {% endfor %}
+          </select>
+          {% else %}
+          <input class="form-control" value="{{ g.user.username }}" readonly>
+          <input type="hidden" name="technician_user_id" value="{{ g.user.id }}">
+          {% endif %}
+        </div>
         <div class="col-md-6"><label class="form-label" for="received_by">Nombre de quien recibió el equipo *</label><input class="form-control" id="received_by" name="received_by" value="{{ form_values.get('received_by') if form_values else (order.received_by if order else '') }}" required></div>
         <div class="col-12">
           <label class="form-label">Firma de quien recibió el equipo</label>
