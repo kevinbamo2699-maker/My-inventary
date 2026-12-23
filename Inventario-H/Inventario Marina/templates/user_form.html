@@ -35,6 +35,22 @@
       <input class="form-control" id="password" name="password" type="password" minlength="8" autocomplete="new-password">
       <div class="form-text">Mínimo 8 caracteres; no se permiten 4 números consecutivos.</div>
     </div>
+    {% if can_manage_admin %}
+    <div class="mb-4">
+      <label class="form-label">Áreas asignadas para mantenimiento</label>
+      <div class="border rounded p-3 d-grid gap-2">
+        {% for area in maintenance_areas %}
+        <div class="form-check">
+          <input class="form-check-input" type="checkbox" id="maintenance-area-{{ area.id }}" name="maintenance_area_ids" value="{{ area.id }}" {% if area.id in assigned_area_ids %}checked{% endif %}>
+          <label class="form-check-label" for="maintenance-area-{{ area.id }}">{{ area.name }}</label>
+        </div>
+        {% else %}
+        <p class="text-secondary mb-0">No hay áreas registradas.</p>
+        {% endfor %}
+      </div>
+      <div class="form-text">Los perfiles estándar verán únicamente equipos y órdenes de las áreas marcadas.</div>
+    </div>
+    {% endif %}
     <div class="d-flex justify-content-end gap-2">
       <a class="btn btn-light" href="{{ url_for('users') }}">Cancelar</a>
       <button class="btn btn-primary" type="submit">Guardar perfil</button>
