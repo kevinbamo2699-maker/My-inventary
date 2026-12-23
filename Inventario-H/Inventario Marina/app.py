@@ -13,7 +13,7 @@ import unicodedata
 from urllib.error import HTTPError, URLError
 from urllib.request import HTTPCookieProcessor, HTTPRedirectHandler, Request as UrlRequest, build_opener
 import uuid
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from functools import wraps
 from pathlib import Path
 
@@ -22,6 +22,7 @@ from flask import (
     abort,
     flash,
     g,
+    jsonify,
     redirect,
     render_template,
     request,
@@ -120,6 +121,9 @@ def prepare_request():
         session["csrf_token"] = secrets.token_hex(32)
     if request.method == "POST":
         submitted = request.form.get("csrf_token", "")
+        if not submitted and request.is_json:
+            payload = request.get_json(silent=True) or {}
+            submitted = payload.get("csrf_token", "")
         if not hmac.compare_digest(session["csrf_token"], submitted):
             abort(400, description="La solicitud no pasó la validación de seguridad.")
 
@@ -583,6 +587,28 @@ def read_service_order_form(item):
             raise ValueError("Cada refacción o material requiere una cantidad mayor a cero y una descripción.")
         materials.append((quantity_value, description))
 
+    db = get_db()
+    technician_id = request.form.get("technician_user_id", "").strip()
+    equipment_area_id = item["area_id"] if "area_id" in item.keys() else None
+    if equipment_area_id is None:
+        equipment_row = db.execute(
+            "SELECT area_id FROM equipment WHERE id = ?", (item["id"],)
+        ).fetchone()
+        equipment_area_id = equipment_row["area_id"] if equipment_row else None
+    technicians = (
+        queries.list_users_for_maintenance_area(db, equipment_area_id)
+        if equipment_area_id is not None
+        else []
+    )
+    allowed_ids = {str(row["id"]) for row in technicians}
+    if technician_id and technician_id in allowed_ids:
+        technician = next(row for row in technicians if str(row["id"]) == technician_id)
+    else:
+        technician = next(
+            (row for row in technicians if row["id"] == g.user["id"]),
+            technicians[0] if technicians else g.user,
+        )
+
     return {
         "equipment_id": item["id"],
         "equipment_type": item["equipment_type"],
@@ -602,8 +628,11 @@ def read_service_order_form(item):
         "diagnosis": diagnosis,
         "equipment_condition": equipment_conditions[0],
         "recommendations": recommendations,
-        "technician_user_id": g.user["id"],
-        "technician_name": g.user["username"],
+        "technician_user_id": technician["id"],
+        "technician_name": technician["username"],
+        "usuario_asignado_id": technician["id"],
+        "area_id": equipment_area_id,
+        "fecha_programada": request.form.get("fecha_programada", "").strip() or None,
         "received_by": received_by,
         "received_signature": received_signature,
         "materials": materials,
@@ -1382,14 +1411,44 @@ def maintenance():
     db = get_db()
     filters = read_service_order_filters(request.args)
     dashboard_area = request.args.get("dashboard_area", "").strip()
-    dashboard = queries.service_order_dashboard(db, dashboard_area or None)
+    if g.user["role"] == "standard":
+        assigned_areas = [row["name"] for row in queries.list_user_maintenance_areas(db, g.user["id"])]
+        allowed_area_names = assigned_areas
+    else:
+        allowed_area_names = None
+    if g.user["role"] == "standard" and filters.get("area_name") not in (None, "", *allowed_area_names):
+        filters.pop("area_name", None)
+    dashboard = queries.service_order_dashboard(db, dashboard_area or None, allowed_area_names)
     if dashboard_area and dashboard_area not in dashboard["areas"]:
         dashboard_area = ""
-        dashboard = queries.service_order_dashboard(db)
+        dashboard = queries.service_order_dashboard(db, None, allowed_area_names)
     filter_options = queries.list_service_order_filter_options(db)
+    if allowed_area_names is not None:
+        filter_options["areas"] = [area for area in filter_options["areas"] if area in allowed_area_names]
+    filters_allowed = filters.copy()
+    if g.user["role"] == "standard" and "area_name" not in filters_allowed:
+        pass
+    orders = queries.list_service_orders(db, filters_allowed, allowed_area_names)
+    if allowed_area_names is None:
+        area_counts = {
+            row["area_name"]: row["total"]
+            for row in db.execute(
+                "SELECT COALESCE(NULLIF(area_name, ''), 'Sin asignar') AS area_name, COUNT(*) AS total FROM service_orders GROUP BY area_name"
+            ).fetchall()
+        }
+    else:
+        area_counts = {
+            row["area_name"]: row["total"]
+            for row in db.execute(
+                "SELECT COALESCE(NULLIF(area_name, ''), 'Sin asignar') AS area_name, COUNT(*) AS total FROM service_orders WHERE area_name IN ({}) GROUP BY area_name".format(
+                    ",".join("?" for _ in allowed_area_names)
+                ),
+                allowed_area_names,
+            ).fetchall()
+        } if allowed_area_names else {}
     return render_template(
         "maintenance.html",
-        orders=queries.list_service_orders(db, filters),
+        orders=orders,
         filters=filters,
         filter_options=filter_options,
         service_types=SERVICE_TYPES,
@@ -1397,7 +1456,384 @@ def maintenance():
         statuses=SERVICE_STATUSES,
         dashboard=dashboard,
         dashboard_area=dashboard_area,
+        assigned_area_names=allowed_area_names or [],
+        area_counts=area_counts,
     )
+
+
+def maintenance_allowed_areas(db):
+    if g.user["role"] == "admin":
+        return None
+    return [
+        row["name"] for row in queries.list_user_maintenance_areas(db, g.user["id"])
+    ]
+
+
+def removed_maintenance_progress_dashboard():
+    db = get_db()
+    areas = db.execute(
+        "SELECT id, name FROM areas ORDER BY name"
+    ).fetchall()
+    allowed = maintenance_allowed_areas(db)
+    area_filter = request.args.get("area", "").strip()
+    if allowed is not None:
+        areas = [area for area in areas if area["name"] in allowed]
+    technicians = db.execute(
+        "SELECT id, username FROM users WHERE is_active = 1 ORDER BY username"
+    ).fetchall()
+    return render_template(
+        "maintenance_progress_dashboard.html",
+        areas=areas,
+        technicians=technicians,
+        can_edit=g.user["role"] == "admin",
+    )
+
+
+def removed_maintenance_progress_api():
+    OPTIMAL_THRESHOLD = 85
+    RISK_THRESHOLD = 60
+    db = get_db()
+    period = request.args.get("period", "month")
+    technician_id = request.args.get("technician", "").strip()
+    today = date.today()
+    if period == "week":
+        start = today - timedelta(days=today.weekday())
+        end = start + timedelta(days=6)
+    elif period.startswith("month-week-"):
+        try:
+            week_number = int(period.rsplit("-", 1)[1])
+        except ValueError:
+            return jsonify(error="Semana no válida."), 400
+        month_start = today.replace(day=1)
+        start = month_start + timedelta(days=(week_number - 1) * 7)
+        if start.month != today.month:
+            start = today.replace(day=28)
+        end = min(month_start + timedelta(days=week_number * 7 - 1), (month_start.replace(day=28) + timedelta(days=4)).replace(day=1) - timedelta(days=1))
+        if start > end:
+            return jsonify(summary={}, areas=[], technicians=[], error="La semana no existe en este mes.")
+    elif period == "custom":
+        try:
+            start = date.fromisoformat(request.args.get("from", ""))
+            end = date.fromisoformat(request.args.get("to", ""))
+        except ValueError:
+            return jsonify(error="Rango de fechas no válido."), 400
+    else:
+        start = today.replace(day=1)
+        end = (start.replace(day=28) + timedelta(days=4)).replace(day=1) - timedelta(days=1)
+
+    allowed = maintenance_allowed_areas(db)
+    where = ["date(COALESCE(o.fecha_programada, o.start_date)) BETWEEN date(?) AND date(?)"]
+    params = [start.isoformat(), end.isoformat()]
+    if allowed is not None:
+        if not allowed:
+            return jsonify(summary={}, areas=[], overdue=0)
+        placeholders = ",".join("?" for _ in allowed)
+        where.append(f"COALESCE(o.area_name, 'Sin asignar') IN ({placeholders})")
+        params.extend(allowed)
+    if technician_id:
+        where.append("COALESCE(o.usuario_asignado_id, o.technician_user_id) = ?")
+        params.append(int(technician_id))
+    if area_filter:
+        if allowed is not None and area_filter not in allowed:
+            return jsonify(summary={}, areas=[], technicians=[], overdue=0)
+        where.append("COALESCE(o.area_name, 'Sin asignar') = ?")
+        params.append(area_filter)
+    sql_where = "WHERE " + " AND ".join(where)
+    rows = db.execute(
+        f"""
+        SELECT o.*, COALESCE(o.area_name, 'Sin asignar') AS resolved_area,
+               COALESCE(o.usuario_asignado_id, o.technician_user_id) AS resolved_user
+        FROM service_orders o
+        {sql_where}
+        """,
+        params,
+    ).fetchall()
+    def completion_date(row):
+        if row["fecha_completada"]:
+            return str(row["fecha_completada"])[:10]
+        if row["updated_at"]:
+            return str(row["updated_at"])[:10]
+        return None
+
+    def metrics(subset):
+        non_archived = [row for row in subset if row["status"] != "Archivada"]
+        completed = [row for row in non_archived if row["status"] == "Hecha"]
+        active = [row for row in non_archived if row["status"] != "Hecha"]
+        overdue_rows = [row for row in active if row["fecha_programada"] and str(row["fecha_programada"]) < today.isoformat()]
+        due_soon = [row for row in active if row["fecha_programada"] and today.isoformat() <= str(row["fecha_programada"]) <= (today + timedelta(days=2)).isoformat()]
+        ontime = sum(1 for row in completed if completion_date(row) and row["fecha_programada"] and completion_date(row) <= str(row["fecha_programada"]))
+        late = sum(1 for row in completed if completion_date(row) and row["fecha_programada"] and completion_date(row) > str(row["fecha_programada"]))
+        denominator = sum(1 for row in completed) + len(overdue_rows)
+        compliance = None if denominator == 0 else round((ontime / denominator) * 100)
+        percent = round((len(completed) / len(non_archived)) * 100) if non_archived else 0
+        if compliance is not None and compliance < RISK_THRESHOLD or overdue_rows:
+            status, label = "red", "Atrasado / Crítico"
+        elif compliance is not None and compliance >= OPTIMAL_THRESHOLD and not overdue_rows:
+            status, label = "green", "En tiempo / Óptimo"
+        elif (compliance is not None and RISK_THRESHOLD <= compliance < OPTIMAL_THRESHOLD) or due_soon:
+            status, label = "amber", "En riesgo / Atención"
+        else:
+            status, label = "amber", "En riesgo / Atención"
+        return {
+            "percent": percent, "compliance": compliance, "ontime": ontime, "late": late,
+            "overdue": len(overdue_rows), "active": len(active), "done": len(completed),
+            "archived": len([row for row in subset if row["status"] == "Archivada"]),
+            "status": status, "label": label,
+        }
+
+    areas = []
+    area_names = sorted({row["resolved_area"] or "Sin asignar" for row in rows})
+    for area_name in area_names:
+        subset = [row for row in rows if (row["resolved_area"] or "Sin asignar") == area_name]
+        item = {"area": area_name, **metrics(subset)}
+        technician_names = db.execute(
+            """SELECT DISTINCT u.username FROM usuario_areas_mantenimiento ua JOIN users u ON u.id=ua.usuario_id
+               JOIN areas a ON a.id=ua.area_id WHERE a.name=? ORDER BY u.username""",
+            (area_name,),
+        ).fetchall()
+        item["technicians"] = [row["username"] for row in technician_names] or ["Sin asignar"]
+        areas.append(item)
+
+    technician_rows = []
+    technician_names = sorted({(row["resolved_user"] or 0) for row in rows})
+    for user_id in technician_names:
+        subset = [row for row in rows if (row["resolved_user"] or 0) == user_id]
+        name_row = db.execute("SELECT username FROM users WHERE id=?", (user_id,)).fetchone() if user_id else None
+        item = {"technician_id": user_id, "technician": name_row["username"] if name_row else "Sin asignar", **metrics(subset)}
+        technician_rows.append(item)
+
+    overdue = sum(item["overdue"] for item in areas)
+    summary = {
+        "equipment": db.execute(
+            "SELECT COUNT(*) FROM equipment WHERE status != 'Baja'"
+        ).fetchone()[0],
+        "active": sum(item["active"] for item in areas),
+        "done": sum(item["done"] for item in areas),
+        "overdue": overdue,
+    }
+    return jsonify(summary=summary, areas=areas, technicians=technician_rows)
+
+
+@app.get("/mantenimiento/calendario")
+@login_required
+def maintenance_calendar():
+    db = get_db()
+    allowed = maintenance_allowed_areas(db)
+    areas = db.execute("SELECT id, name FROM areas ORDER BY name").fetchall()
+    if allowed is not None:
+        areas = [area for area in areas if area["name"] in allowed]
+    equipment = db.execute(
+        """
+        SELECT e.id, e.name, e.area_id, COALESCE(e.serial_number,'') AS serial_number,
+               a.name AS area_name
+        FROM equipment e JOIN areas a ON a.id=e.area_id
+        ORDER BY e.name
+        """
+    ).fetchall()
+    if allowed is not None:
+        allowed_ids = {area["id"] for area in areas}
+        equipment = [row for row in equipment if row["area_id"] in allowed_ids]
+    technicians_by_area = {}
+    for area in areas:
+        technicians_by_area[str(area["id"])] = [
+            {"id": row["id"], "username": row["username"]}
+            for row in queries.list_users_for_maintenance_area(db, area["id"])
+        ]
+    return render_template(
+        "maintenance_calendar.html",
+        areas=areas,
+        equipment=equipment,
+        can_edit=g.user["role"] == "admin",
+        technicians_by_area=technicians_by_area,
+        all_technicians=[
+            {"id": row["id"], "username": row["username"]}
+            for row in db.execute(
+                "SELECT id, username FROM users WHERE is_active=1 ORDER BY username"
+            ).fetchall()
+        ],
+        service_types=SERVICE_TYPES,
+    )
+
+
+@app.get("/mantenimiento/api/calendario")
+@login_required
+def maintenance_calendar_api():
+    db = get_db()
+    allowed = maintenance_allowed_areas(db)
+    month = request.args.get("month", date.today().strftime("%Y-%m"))
+    try:
+        first = date.fromisoformat(month + "-01")
+    except ValueError:
+        return jsonify(error="Mes no válido."), 400
+    next_month = (first.replace(day=28) + timedelta(days=4)).replace(day=1)
+    params = [first.isoformat(), next_month.isoformat()]
+    clauses = ["date(COALESCE(o.fecha_programada, o.start_date)) >= date(?)", "date(COALESCE(o.fecha_programada, o.start_date)) < date(?)"]
+    if allowed is not None:
+        if not allowed:
+            return jsonify(events=[], pending_equipment=[])
+        placeholders = ",".join("?" for _ in allowed)
+        clauses.append(f"COALESCE(o.area_name, 'Sin asignar') IN ({placeholders})")
+        params.extend(allowed)
+    sql = f"""
+        SELECT o.id, o.folio, o.equipment_name, o.area_name, o.status,
+               COALESCE(o.usuario_asignado_id, o.technician_user_id) AS assigned_user_id,
+               COALESCE(o.fecha_programada, o.start_date) AS scheduled_date,
+               u.username AS technician_name
+        FROM service_orders o
+        LEFT JOIN users u ON u.id = COALESCE(o.usuario_asignado_id, o.technician_user_id)
+        WHERE {' AND '.join(clauses)}
+        ORDER BY scheduled_date
+    """
+    events = [{
+        "id": row["id"], "folio": row["folio"], "equipment": row["equipment_name"] or "Sin asignar",
+        "area": row["area_name"] or "Sin asignar", "status": row["status"] or "Activa",
+        "assigned_user_id": row["assigned_user_id"], "technician": row["technician_name"] or "Sin asignar",
+        "date": str(row["scheduled_date"])[:10],
+    } for row in db.execute(sql, params).fetchall()]
+    pending = db.execute("""
+        SELECT e.id, e.name, e.area_id, a.name AS area_name
+        FROM equipment e JOIN areas a ON a.id=e.area_id
+        WHERE NOT EXISTS (
+            SELECT 1 FROM service_orders o WHERE o.equipment_id=e.id AND o.status!='Archivada'
+        ) ORDER BY e.name
+    """).fetchall()
+    pending_equipment = [{
+        "id": row["id"], "name": row["name"], "area_id": row["area_id"], "area": row["area_name"]
+    } for row in pending if allowed is None or row["area_name"] in allowed]
+    return jsonify(events=events, pending_equipment=pending_equipment)
+
+
+@app.post("/mantenimiento/api/calendario/programar")
+@roles_required("admin")
+def maintenance_calendar_schedule():
+    db = get_db()
+    data = request.get_json(silent=True) or request.form
+    area_ids = data.get("area_ids") or []
+    equipment_ids = data.get("equipment_ids") or []
+    if not isinstance(area_ids, list):
+        area_ids = [str(area_ids)]
+    if not isinstance(equipment_ids, list):
+        equipment_ids = [str(equipment_ids)]
+    area_ids = [str(value).strip() for value in area_ids if str(value).strip()]
+    equipment_ids = [str(value).strip() for value in equipment_ids if str(value).strip()]
+    if not area_ids:
+        return jsonify(error="Selecciona al menos un área."), 400
+    if not equipment_ids:
+        return jsonify(error="Selecciona al menos un equipo de cómputo."), 400
+    scheduled_date = data.get("fecha_programada", "").strip()
+    technician_id = data.get("usuario_asignado_id", "").strip()
+    service_type = data.get("service_type", "Mantenimiento preventivo").strip()
+    observations = data.get("observations", "").strip()
+    status = data.get("status", "Activa").strip() or "Activa"
+    if status not in SERVICE_STATUSES:
+        return jsonify(error="Estado inicial no válido."), 400
+    if service_type not in SERVICE_TYPES:
+        return jsonify(error="Tipo de mantenimiento no válido."), 400
+    try:
+        date.fromisoformat(scheduled_date)
+    except ValueError:
+        return jsonify(error="Fecha programada no válida."), 400
+    technician = db.execute("SELECT id, username FROM users WHERE id=?", (technician_id,)).fetchone() if technician_id else None
+    if technician_id and technician is None:
+        return jsonify(error="El técnico seleccionado no existe."), 400
+    created_ids = []
+    for equipment_id in equipment_ids:
+        equipment = db.execute(
+            "SELECT e.*, a.name AS area_name FROM equipment e JOIN areas a ON a.id=e.area_id WHERE e.id=?",
+            (equipment_id,),
+        ).fetchone()
+        if equipment is None:
+            return jsonify(error=f"El equipo {equipment_id} no existe."), 404
+        if str(equipment["area_id"]) not in area_ids:
+            return jsonify(error=f"El equipo {equipment['name']} no pertenece a las áreas seleccionadas."), 400
+        folio = queries.next_service_order_folio(db, scheduled_date.replace("-", ""))
+        cursor = db.execute(
+            """
+            INSERT INTO service_orders
+            (folio,equipment_id,equipment_type,brand,model,serial_number,area_name,assigned_to,
+             equipment_status,equipment_name,start_date,end_date,duration_days,priority,
+             service_types,reported_failure,diagnosis,equipment_condition,recommendations,
+             technician_user_id,technician_name,received_by,received_signature,created_at,
+             created_by,status,fecha_programada,area_id,usuario_asignado_id)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+            """,
+            (
+                folio,equipment["id"],equipment["equipment_type"],equipment["brand"],equipment["model"],
+                equipment["serial_number"],equipment["area_name"],equipment["assigned_to"] or "",
+                equipment["status"],equipment["name"],scheduled_date,scheduled_date,0,"Media",
+                service_type, observations, observations, "Operativo", observations,
+                technician["id"] if technician else None,technician["username"] if technician else "Sin asignar",
+                "", "",datetime.now().astimezone().isoformat(timespec="seconds"),g.user["username"],
+                status,scheduled_date,equipment["area_id"],technician["id"] if technician else None,
+            ),
+        )
+        created_ids.append(cursor.lastrowid)
+    db.commit()
+    return jsonify(ok=True, order_ids=created_ids)
+
+
+@app.post("/mantenimiento/api/calendario/<int:order_id>/cancelar")
+@roles_required("admin")
+def maintenance_calendar_cancel(order_id):
+    db = get_db()
+    data = request.get_json(silent=True) or request.form
+    mode = str(data.get("mode", "cancel")).lower()
+    order = queries.get_service_order(db, order_id)
+    if order is None:
+        return jsonify(error="Programación no encontrada."), 404
+    if mode == "delete":
+        queries.delete_service_order(db, order_id)
+    else:
+        queries.set_service_order_status(db, order_id, "Archivada")
+    db.commit()
+    return jsonify(ok=True)
+
+
+@app.post("/mantenimiento/api/calendario/<int:order_id>")
+@roles_required("admin")
+def maintenance_calendar_update(order_id):
+    db = get_db()
+    data = request.get_json(silent=True) or request.form
+    order = queries.get_service_order(db, order_id)
+    if order is None:
+        return jsonify(error="Orden no encontrada."), 404
+    scheduled_date = data.get("fecha_programada", "").strip()
+    if scheduled_date:
+        try:
+            date.fromisoformat(scheduled_date)
+        except ValueError:
+            return jsonify(error="Fecha programada no válida."), 400
+    technician_id = data.get("usuario_asignado_id", "").strip()
+    update_technician = "usuario_asignado_id" in data
+    status = data.get("status", "").strip()
+    if status and status not in SERVICE_STATUSES:
+        return jsonify(error="Estado no válido."), 400
+    technician = db.execute("SELECT id, username FROM users WHERE id=?", (technician_id,)).fetchone() if technician_id else None
+    if technician_id and technician is None:
+        return jsonify(error="El técnico seleccionado no existe."), 400
+    if status:
+        queries.set_service_order_status(db, order_id, status)
+    if update_technician:
+        db.execute(
+            """
+            UPDATE service_orders SET fecha_programada=?,
+            usuario_asignado_id=?, technician_user_id=?, technician_name=?,
+            updated_at=? WHERE id=?
+            """,
+            (scheduled_date or None, technician["id"] if technician else None,
+             technician["id"] if technician else None, technician["username"] if technician else "Sin asignar",
+             datetime.now().astimezone().isoformat(timespec="seconds"), order_id),
+        )
+    else:
+        db.execute(
+            """
+            UPDATE service_orders SET fecha_programada=?,
+            updated_at=? WHERE id=?
+            """,
+            (scheduled_date or None, datetime.now().astimezone().isoformat(timespec="seconds"), order_id),
+        )
+    db.commit()
+    return jsonify(ok=True)
 
 
 @app.post("/mantenimiento/ordenes/exportar")
@@ -1413,6 +1849,12 @@ def service_orders_export():
         return redirect(url_for("maintenance"))
     db = get_db()
     orders = queries.list_service_orders_by_ids(db, order_ids)
+    if g.user["role"] == "standard":
+        assigned_areas = {
+            row["name"]
+            for row in queries.list_user_maintenance_areas(db, g.user["id"])
+        }
+        orders = [order for order in orders if order["area_name"] in assigned_areas]
     if not orders:
         flash("No se encontraron las órdenes seleccionadas.", "danger")
         return redirect(url_for("maintenance"))
@@ -1445,6 +1887,13 @@ def service_order_export(service_order_id, fmt):
     orders = queries.list_service_orders_by_ids(db, [service_order_id])
     if not orders:
         abort(404)
+    if g.user["role"] == "standard":
+        assigned_areas = {
+            row["name"]
+            for row in queries.list_user_maintenance_areas(db, g.user["id"])
+        }
+        if orders[0]["area_name"] not in assigned_areas:
+            abort(404)
     folio = orders[0]["folio"].replace("/", "-")
     if fmt == "xlsx":
         return send_file(
@@ -1470,6 +1919,13 @@ def service_order_create(equipment_id):
         abort(404)
 
     db = get_db()
+    if g.user["role"] == "standard":
+        assigned_areas = {
+            row["name"]
+            for row in queries.list_user_maintenance_areas(db, g.user["id"])
+        }
+        if item["area_name"] not in assigned_areas:
+            abort(404)
     folio = queries.next_service_order_folio(db, date.today().isoformat().replace("-", ""))
     if request.method == "POST":
         try:
@@ -1508,6 +1964,7 @@ def service_order_create(equipment_id):
         conditions=EQUIPMENT_CONDITIONS,
         order=None,
         materials=[],
+        maintenance_technicians=queries.list_users_for_maintenance_area(db, item["area_id"]),
         form_values=request.form if request.method == "POST" else None,
     )
 
@@ -1520,6 +1977,13 @@ def service_order_edit(service_order_id):
     order = queries.get_service_order(db, service_order_id)
     if order is None:
         abort(404)
+    if g.user["role"] == "standard":
+        assigned_areas = {
+            row["name"]
+            for row in queries.list_user_maintenance_areas(db, g.user["id"])
+        }
+        if order["area_name"] not in assigned_areas:
+            abort(404)
     equipment_snapshot = dict(order)
     equipment_snapshot["id"] = order["equipment_id"]
     equipment_snapshot["status"] = order["equipment_status"]
@@ -1593,6 +2057,12 @@ def service_order_archive(service_order_id):
     order = queries.get_service_order(db, service_order_id)
     if order is None:
         abort(404)
+    if g.user["role"] == "standard":
+        assigned_areas = {
+            row["name"] for row in queries.list_user_maintenance_areas(db, g.user["id"])
+        }
+        if order["area_name"] not in assigned_areas:
+            abort(404)
     if order["status"] != "Archivada":
         queries.set_service_order_status(db, service_order_id, "Archivada")
         record_service_order_movement(
@@ -1636,6 +2106,12 @@ def service_order_history(service_order_id):
     order = queries.get_service_order(db, service_order_id)
     if order is None:
         abort(404)
+    if g.user["role"] == "standard":
+        assigned_areas = {
+            row["name"] for row in queries.list_user_maintenance_areas(db, g.user["id"])
+        }
+        if order["area_name"] not in assigned_areas:
+            abort(404)
     movements = queries.list_service_order_movements(db, service_order_id)
     return render_template(
         "service_order_history.html", order=order, movements=movements
@@ -2318,6 +2794,12 @@ def user_edit(user_id):
                 )
                 updated = queries.get_user_for_deletion(db, user_id)
                 changes = user_changes(target, updated, password_changed=bool(password))
+                if is_admin:
+                    queries.set_user_maintenance_areas(
+                        db,
+                        user_id,
+                        request.form.getlist("maintenance_area_ids"),
+                    )
                 if changes:
                     record_user_movement(
                         db, user_id, updated, "Modificación", "; ".join(changes)
@@ -2328,11 +2810,16 @@ def user_edit(user_id):
             except sqlite3.IntegrityError:
                 flash("Ese nombre de usuario o correo ya está registrado.", "danger")
 
+    assigned_area_ids = {
+        row["id"] for row in queries.list_user_maintenance_areas(db, user_id)
+    }
     return render_template(
         "user_form.html",
         user=target,
         can_manage_admin=is_admin,
         is_current_user=target["id"] == g.user["id"],
+        maintenance_areas=queries.list_areas(db),
+        assigned_area_ids=assigned_area_ids,
     )
 
 
