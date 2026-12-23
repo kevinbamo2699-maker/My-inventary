@@ -13,114 +13,91 @@
   </div>
   {% endif %}
 </div>
-{# Los filtros se pueden agregar o quitar para personalizar la búsqueda. #}
-<form class="search-card mb-4" id="equipment-filter-form" method="get" action="{{ url_for('index') }}">
-  <div class="row g-2 align-items-end">
-    <div class="col-lg-8">
-      <label class="form-label mb-1" for="equipment-search">Buscar por número de serie o nombre</label>
-      <input class="form-control" id="equipment-search" name="q" value="{{ search_term }}" maxlength="100" placeholder="Ej. SER-100 o Laptop">
+<form class="equipment-filter-bar mb-3" id="equipment-filter-form" method="get" action="{{ url_for('index') }}">
+  <div class="equipment-search-row">
+    <div class="equipment-search-control">
+      <svg class="equipment-search-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m21 21-4.35-4.35m2.35-5.15a7.5 7.5 0 1 1-15 0 7.5 7.5 0 0 1 15 0Z"/></svg>
+      <label class="visually-hidden" for="equipment-search">Buscar por nombre o número de serie</label>
+      <input class="equipment-search-input" id="equipment-search" name="q" value="{{ search_term }}" maxlength="100" placeholder="Buscar por nombre o número de serie" autocomplete="off">
+      <button class="equipment-search-clear" id="equipment-search-clear" type="button" aria-label="Limpiar búsqueda" {% if not search_term %}hidden{% endif %}>×</button>
     </div>
-    <div class="col-lg-4 d-flex gap-2">
-      <button class="btn btn-primary flex-grow-1" type="submit">Buscar</button>
-      {% if has_filters %}<a class="btn btn-outline-primary" href="{{ url_for('index') }}">Limpiar</a>{% endif %}
+    <div class="quick-filter-pills" aria-label="Filtros rápidos de estado">
+      <span class="quick-filter-label">Estado</span>
+      {% for status in filter_options.statuses %}
+      <button class="filter-pill {% if filter_values.status|lower == status|lower %}active{% endif %}" type="button" data-status-value="{{ status }}" aria-pressed="{{ 'true' if filter_values.status|lower == status|lower else 'false' }}">{{ status }}</button>
+      {% endfor %}
     </div>
-  </div>
-  <hr>
-  <div class="d-flex flex-wrap gap-2 align-items-end mb-3">
-    <div>
-      <label class="form-label mb-1" for="available-filter">Agregar filtro</label>
-      <select class="form-select" id="available-filter">
-        <option value="">Selecciona un filtro</option>
-        <option value="area">Área</option>
-        <option value="type">Tipo de equipo</option>
-        <option value="brand">Marca</option>
-        <option value="entry">Fecha de ingreso</option>
-        <option value="expiration">Fecha de vencimiento</option>
-        <option value="status">Estatus</option>
-        <option value="assigned">Persona asignada</option>
-      </select>
-    </div>
-    <button class="btn btn-outline-primary" id="add-equipment-filter" type="button">Agregar</button>
-  </div>
-  <div class="row g-3" id="custom-equipment-filters">
-    <div class="col-md-4 equipment-filter" data-filter="area" {% if not filter_values.area %}hidden{% endif %}>
-      <div class="d-flex justify-content-between"><label class="form-label" for="filter-area">Área</label><button class="btn-close remove-equipment-filter" type="button" aria-label="Quitar filtro"></button></div>
-      <select class="form-select" id="filter-area" name="filter_area">
-        <option value="">Todas</option>
-        {% for area in filter_options.areas %}<option value="{{ area.id }}" {% if filter_values.area == area.id|string %}selected{% endif %}>{{ area.name }}</option>{% endfor %}
-      </select>
-    </div>
-    <div class="col-md-4 equipment-filter" data-filter="type" {% if not filter_values.type %}hidden{% endif %}>
-      <div class="d-flex justify-content-between"><label class="form-label" for="filter-type">Tipo de equipo</label><button class="btn-close remove-equipment-filter" type="button" aria-label="Quitar filtro"></button></div>
-      <select class="form-select" id="filter-type" name="filter_type">
+    <label class="compact-filter"><span>Tipo</span>
+      <select name="filter_type" aria-label="Tipo de equipo">
         <option value="">Todos</option>
         {% for row in filter_options.types %}<option value="{{ row.equipment_type }}" {% if filter_values.type|lower == row.equipment_type|lower %}selected{% endif %}>{{ row.equipment_type }}</option>{% endfor %}
       </select>
-    </div>
-    <div class="col-md-4 equipment-filter" data-filter="brand" {% if not filter_values.brand %}hidden{% endif %}>
-      <div class="d-flex justify-content-between"><label class="form-label" for="filter-brand">Marca</label><button class="btn-close remove-equipment-filter" type="button" aria-label="Quitar filtro"></button></div>
-      <select class="form-select" id="filter-brand" name="filter_brand">
+    </label>
+    <label class="compact-filter"><span>Área</span>
+      <select name="filter_area" aria-label="Área">
         <option value="">Todas</option>
-        {% for row in filter_options.brands %}<option value="{{ row.brand }}" {% if filter_values.brand|lower == row.brand|lower %}selected{% endif %}>{{ row.brand }}</option>{% endfor %}
+        {% for area in filter_options.areas %}<option value="{{ area.id }}" {% if filter_values.area == area.id|string %}selected{% endif %}>{{ area.name }}</option>{% endfor %}
       </select>
-    </div>
-    <div class="col-md-6 equipment-filter" data-filter="entry" {% if not (filter_values.entry_from or filter_values.entry_to) %}hidden{% endif %}>
-      <div class="d-flex justify-content-between"><label class="form-label">Fecha de ingreso</label><button class="btn-close remove-equipment-filter" type="button" aria-label="Quitar filtro"></button></div>
-      <div class="d-flex gap-2"><input class="form-control" name="entry_from" type="date" value="{{ filter_values.entry_from }}" aria-label="Ingreso desde"><input class="form-control" name="entry_to" type="date" value="{{ filter_values.entry_to }}" aria-label="Ingreso hasta"></div>
-    </div>
-    <div class="col-md-6 equipment-filter" data-filter="expiration" {% if not (filter_values.expiration_from or filter_values.expiration_to) %}hidden{% endif %}>
-      <div class="d-flex justify-content-between"><label class="form-label">Fecha de vencimiento</label><button class="btn-close remove-equipment-filter" type="button" aria-label="Quitar filtro"></button></div>
-      <div class="d-flex gap-2"><input class="form-control" name="expiration_from" type="date" value="{{ filter_values.expiration_from }}" aria-label="Vencimiento desde"><input class="form-control" name="expiration_to" type="date" value="{{ filter_values.expiration_to }}" aria-label="Vencimiento hasta"></div>
-    </div>
-    <div class="col-md-4 equipment-filter" data-filter="status" {% if not filter_values.status %}hidden{% endif %}>
-      <div class="d-flex justify-content-between"><label class="form-label" for="filter-status">Estatus</label><button class="btn-close remove-equipment-filter" type="button" aria-label="Quitar filtro"></button></div>
-      <select class="form-select" id="filter-status" name="filter_status">
-        <option value="">Todos</option>
-        {% for status in filter_options.statuses %}<option value="{{ status }}" {% if filter_values.status|lower == status|lower %}selected{% endif %}>{{ status }}</option>{% endfor %}
-      </select>
-    </div>
-    <div class="col-md-4 equipment-filter" data-filter="assigned" {% if not filter_values.assigned %}hidden{% endif %}>
-      <div class="d-flex justify-content-between"><label class="form-label" for="filter-assigned">Persona asignada</label><button class="btn-close remove-equipment-filter" type="button" aria-label="Quitar filtro"></button></div>
-      <input class="form-control" id="filter-assigned" name="filter_assigned" value="{{ filter_values.assigned }}" placeholder="Nombre o parte del nombre">
+    </label>
+    <details class="more-filters">
+      <summary>Más filtros</summary>
+      <div class="more-filter-popover">
+        <label>Marca
+          <select name="filter_brand">
+            <option value="">Todas</option>
+            {% for row in filter_options.brands %}<option value="{{ row.brand }}" {% if filter_values.brand|lower == row.brand|lower %}selected{% endif %}>{{ row.brand }}</option>{% endfor %}
+          </select>
+        </label>
+        <label>Fecha de ingreso
+          <span class="date-filter-range"><input name="entry_from" type="date" value="{{ filter_values.entry_from }}" aria-label="Ingreso desde"><input name="entry_to" type="date" value="{{ filter_values.entry_to }}" aria-label="Ingreso hasta"></span>
+        </label>
+        <label>Fecha de vencimiento
+          <span class="date-filter-range"><input name="expiration_from" type="date" value="{{ filter_values.expiration_from }}" aria-label="Vencimiento desde"><input name="expiration_to" type="date" value="{{ filter_values.expiration_to }}" aria-label="Vencimiento hasta"></span>
+        </label>
+        <label>Persona asignada
+          <input name="filter_assigned" value="{{ filter_values.assigned }}" placeholder="Nombre">
+        </label>
+      </div>
+    </details>
+  </div>
+  <input type="hidden" id="filter-status" name="filter_status" value="{{ filter_values.status }}">
+</form>
+
+{% if has_filters %}
+<div class="active-filter-summary mb-3">
+  <div class="active-filter-tags">
+    {% if search_term %}<button class="active-filter-tag" type="button" data-remove="q">Búsqueda: {{ search_term }} <span aria-hidden="true">×</span></button>{% endif %}
+    {% if filter_values.status %}<button class="active-filter-tag" type="button" data-remove="filter_status">Estado: {{ filter_values.status }} <span aria-hidden="true">×</span></button>{% endif %}
+    {% if filter_values.type %}<button class="active-filter-tag" type="button" data-remove="filter_type">Tipo: {{ filter_values.type }} <span aria-hidden="true">×</span></button>{% endif %}
+    {% if filter_values.area %}{% for area in filter_options.areas %}{% if filter_values.area == area.id|string %}<button class="active-filter-tag" type="button" data-remove="filter_area">Área: {{ area.name }} <span aria-hidden="true">×</span></button>{% endif %}{% endfor %}{% endif %}
+    {% if filter_values.brand %}<button class="active-filter-tag" type="button" data-remove="filter_brand">Marca: {{ filter_values.brand }} <span aria-hidden="true">×</span></button>{% endif %}
+    {% if filter_values.entry_from or filter_values.entry_to %}<button class="active-filter-tag" type="button" data-remove="entry_from,entry_to">Ingreso: {{ filter_values.entry_from or '—' }} / {{ filter_values.entry_to or '—' }} <span aria-hidden="true">×</span></button>{% endif %}
+    {% if filter_values.expiration_from or filter_values.expiration_to %}<button class="active-filter-tag" type="button" data-remove="expiration_from,expiration_to">Vencimiento: {{ filter_values.expiration_from or '—' }} / {{ filter_values.expiration_to or '—' }} <span aria-hidden="true">×</span></button>{% endif %}
+    {% if filter_values.assigned %}<button class="active-filter-tag" type="button" data-remove="filter_assigned">Asignado: {{ filter_values.assigned }} <span aria-hidden="true">×</span></button>{% endif %}
+  </div>
+  <div class="active-filter-actions"><span class="equipment-result-count">{{ equipment|length }} de {{ all_equipment|length }} equipos</span><a class="clear-all-filter" href="{{ url_for('index') }}">Limpiar todo</a></div>
+</div>
+{% else %}
+<div class="equipment-result-count standalone mb-3">{{ equipment|length }} de {{ all_equipment|length }} equipos</div>
+{% endif %}
+
+<div class="equipment-table-card">
+  <div class="equipment-table-toolbar">
+    <div>
+      <h2 class="h6 mb-0">Equipos registrados</h2>
+      <span class="equipment-table-subtitle">{{ equipment|length }} resultado{% if equipment|length != 1 %}s{% endif %} visibles</span>
     </div>
   </div>
-  <small id="search-result-count" class="form-text text-secondary d-block mt-3" role="status" aria-live="polite">{{ equipment|length }} equipo(s) encontrado(s).</small>
-</form>
-<script>
-document.addEventListener("DOMContentLoaded", () => {
-  const available = document.getElementById("available-filter");
-  const addButton = document.getElementById("add-equipment-filter");
-  const filters = document.getElementById("custom-equipment-filters");
-  const showFilter = (type) => {
-    const filter = filters.querySelector(`[data-filter="${type}"]`);
-    if (filter) filter.hidden = false;
-  };
-  addButton.addEventListener("click", () => {
-    if (available.value) {
-      showFilter(available.value);
-      available.value = "";
-    }
-  });
-  filters.addEventListener("click", (event) => {
-    const remove = event.target.closest(".remove-equipment-filter");
-    if (!remove) return;
-    const filter = remove.closest(".equipment-filter");
-    filter.hidden = true;
-    filter.querySelectorAll("input, select").forEach((control) => control.value = "");
-  });
-});
-</script>
-<div class="table-card">
   {% if equipment %}
   {# La tabla resume el inventario; los botones se muestran según los permisos. #}
-  <div class="table-responsive">
-    <table class="table align-middle mb-0">
+  <div class="table-responsive equipment-table-scroll">
+    <table class="table equipment-table align-middle mb-0">
       <thead><tr><th>Equipo</th><th>Modelo / serie</th><th>Especificaciones</th><th>Área</th><th>Asignado a</th><th>Proveedor</th><th>Garantía</th><th>Factura</th><th>Estatus</th><th>Documentos</th><th>QR</th>{% if g.user.role != 'viewer' %}<th></th>{% endif %}</tr></thead>
       <tbody>
       {% for item in equipment %}
-      <tr class="equipment-row" data-name="{{ item.name|lower }}" data-serial="{{ item.serial_number|lower }}">
-        <td class="fw-semibold">{{ item.name }}</td>
-        <td>{{ item.model }}<small class="d-block text-secondary">{{ item.serial_number }}</small></td>
+      <tr class="equipment-row" tabindex="0" role="button" aria-label="Ver detalle de {{ item.name }}" data-name="{{ item.name|lower }}" data-serial="{{ item.serial_number|lower }}" data-equipment-id="{{ item.id }}">
+        <td><div class="equipment-name-cell"><span class="equipment-name-avatar">{{ item.name[:1]|upper }}</span><div><strong>{{ item.name }}</strong><small>{{ item.equipment_type }}</small></div></div></td>
+        <td><span class="equipment-primary-value">{{ item.model }}</span><small class="equipment-secondary-value">{{ item.serial_number }}</small></td>
         <td class="small"><span class="d-block">{{ item.equipment_type }} · {{ item.brand }}</span><span class="d-block text-secondary">{{ item.ram }} RAM · {{ item.disk_space }} {{ item.storage_type }}</span><span class="d-block text-secondary">{{ item.processor }} · {{ item.generation }}</span><span class="d-block text-secondary">{{ item.operating_system }}</span></td>
         <td>{{ item.area_name }}</td><td>{{ item.assigned_to or '—' }}</td><td>{{ item.provider_name }}</td><td>{{ item.warranty_expiration }}</td>
         <td>{{ item.invoice_number or '—' }}</td>
@@ -153,6 +130,62 @@ document.addEventListener("DOMContentLoaded", () => {
       </tbody>
     </table>
   </div>
+  {% for item in equipment %}
+  <template id="equipment-detail-{{ item.id }}">
+    <div class="equipment-detail-heading">
+      <span class="equipment-name-avatar">{{ item.name[:1]|upper }}</span>
+      <div><h2 id="equipment-detail-title">{{ item.name }}</h2><p>{{ item.equipment_type }} · {{ item.brand }} {{ item.model }}</p></div>
+    </div>
+    <section class="equipment-detail-section">
+      <h3>Identificación</h3>
+      <dl>
+        <div><dt>Nombre</dt><dd>{{ item.name or '—' }}</dd></div>
+        <div><dt>Tipo</dt><dd>{{ item.equipment_type or '—' }}</dd></div>
+        <div><dt>Marca</dt><dd>{{ item.brand or '—' }}</dd></div>
+        <div><dt>Modelo</dt><dd>{{ item.model or '—' }}</dd></div>
+        <div><dt>Número de serie</dt><dd>{{ item.serial_number or '—' }}</dd></div>
+        <div><dt>IMEI</dt><dd>{{ item.imei or '—' }}</dd></div>
+        <div><dt>Línea telefónica</dt><dd>{{ item.line_telephone or '—' }}</dd></div>
+      </dl>
+    </section>
+    <section class="equipment-detail-section">
+      <h3>Especificaciones</h3>
+      <dl>
+        <div><dt>RAM</dt><dd>{{ item.ram or '—' }}</dd></div>
+        <div><dt>Disco</dt><dd>{{ item.disk_space or '—' }}</dd></div>
+        <div><dt>Tipo de almacenamiento</dt><dd>{{ item.storage_type or '—' }}</dd></div>
+        <div><dt>Procesador</dt><dd>{{ item.processor or '—' }}</dd></div>
+        <div><dt>Generación</dt><dd>{{ item.generation or '—' }}</dd></div>
+        <div><dt>Sistema operativo</dt><dd>{{ item.operating_system or '—' }}</dd></div>
+      </dl>
+    </section>
+    <section class="equipment-detail-section">
+      <h3>Ubicación y asignación</h3>
+      <dl>
+        <div><dt>Área</dt><dd>{{ item.area_name or '—' }}</dd></div>
+        <div><dt>Persona asignada</dt><dd>{{ item.assigned_to or '—' }}</dd></div>
+        <div><dt>Proveedor</dt><dd>{{ item.provider_name or '—' }}</dd></div>
+      </dl>
+    </section>
+    <section class="equipment-detail-section">
+      <h3>Estado y fechas</h3>
+      <dl>
+        <div><dt>Estatus</dt><dd>{{ item.status or '—' }}</dd></div>
+        <div><dt>Fecha de ingreso</dt><dd>{{ item.entry_date or '—' }}</dd></div>
+        <div><dt>Vencimiento de garantía</dt><dd>{{ item.warranty_expiration or '—' }}</dd></div>
+        <div><dt>Motivo de baja</dt><dd>{{ item.retirement_reason or '—' }}</dd></div>
+        <div><dt>Por contrato</dt><dd>{{ 'Sí' if item.por_contrato else 'No' }}</dd></div>
+      </dl>
+    </section>
+    <section class="equipment-detail-section">
+      <h3>Factura y notas</h3>
+      <dl>
+        <div><dt>Número de factura</dt><dd>{{ item.invoice_number or '—' }}</dd></div>
+        <div class="detail-wide"><dt>Notas</dt><dd>{{ item.notes or '—' }}</dd></div>
+      </dl>
+    </section>
+  </template>
+  {% endfor %}
   {% else %}
   <div hidden>
     {% for catalog_item in all_equipment %}
@@ -163,7 +196,114 @@ document.addEventListener("DOMContentLoaded", () => {
   <div class="empty-state"><div class="empty-icon">＋</div><h2 class="h5">{% if search_term %}No se encontraron equipos{% else %}Aún no hay equipos{% endif %}</h2><p class="text-secondary mb-0">{% if search_term %}No hay resultados para "{{ search_term }}".{% else %}Agrega el primer equipo para comenzar el inventario.{% endif %}</p></div>
   {% endif %}
 </div>
+<div class="equipment-detail-drawer" id="equipment-detail-drawer" hidden>
+  <div class="equipment-detail-backdrop" id="equipment-detail-backdrop" aria-hidden="true"></div>
+  <aside class="equipment-detail-panel" id="equipment-detail-panel" role="dialog" aria-modal="true" aria-labelledby="equipment-detail-title">
+  </aside>
+  <button class="equipment-detail-close" id="equipment-detail-close" type="button" aria-label="Cerrar detalle">×</button>
+</div>
 {% endblock %}
 {% block scripts %}
 <script src="{{ url_for('static', filename='search.js') }}" defer></script>
+<script>
+document.addEventListener("DOMContentLoaded", () => {
+  const form = document.getElementById("equipment-filter-form");
+  if (!form) return;
+  const search = document.getElementById("equipment-search");
+  const clearSearch = document.getElementById("equipment-search-clear");
+  const statusInput = document.getElementById("filter-status");
+  let searchTimer;
+
+  if (search) {
+    search.addEventListener("input", () => {
+      clearSearch.hidden = !search.value;
+      clearTimeout(searchTimer);
+      searchTimer = window.setTimeout(() => form.submit(), 280);
+    });
+  }
+  if (clearSearch) {
+    clearSearch.addEventListener("click", () => {
+      search.value = "";
+      clearSearch.hidden = true;
+      form.submit();
+    });
+  }
+  document.querySelectorAll(".filter-pill").forEach((pill) => {
+    pill.addEventListener("click", () => {
+      statusInput.value = pill.getAttribute("aria-pressed") === "true" ? "" : pill.dataset.statusValue;
+      form.submit();
+    });
+  });
+  form.querySelectorAll("select, input[type='date']").forEach((control) => {
+    if (control === search || control === statusInput) return;
+    control.addEventListener("change", () => form.submit());
+  });
+  let assignedTimer;
+  form.querySelectorAll("input[name='filter_assigned']").forEach((input) => {
+    input.addEventListener("input", () => {
+      clearTimeout(assignedTimer);
+      assignedTimer = window.setTimeout(() => form.submit(), 280);
+    });
+  });
+  document.querySelectorAll(".active-filter-tag").forEach((tag) => {
+    tag.addEventListener("click", () => {
+      const url = new URL(window.location.href);
+      tag.dataset.remove.split(",").forEach((name) => url.searchParams.delete(name));
+      window.location.href = url.toString();
+    });
+  });
+
+  const drawer = document.getElementById("equipment-detail-drawer");
+  const drawerBackdrop = document.getElementById("equipment-detail-backdrop");
+  const drawerPanel = document.getElementById("equipment-detail-panel");
+  const drawerClose = document.getElementById("equipment-detail-close");
+  let drawerTimer;
+  let previousFocus = null;
+
+  const closeDrawer = () => {
+    if (!drawer || !drawer.classList.contains("open")) return;
+    drawer.classList.remove("open");
+    drawer.classList.add("closing");
+    document.body.classList.remove("equipment-drawer-open");
+    clearTimeout(drawerTimer);
+    drawerTimer = window.setTimeout(() => {
+      drawer.classList.remove("closing");
+      drawer.hidden = true;
+      if (previousFocus) previousFocus.focus();
+    }, 240);
+  };
+
+  const openDrawer = (row) => {
+    if (!drawer) return;
+    const template = document.getElementById(`equipment-detail-${row.dataset.equipmentId}`);
+    if (!template) return;
+    previousFocus = document.activeElement;
+    drawerPanel.replaceChildren(template.content.cloneNode(true));
+    drawer.hidden = false;
+    requestAnimationFrame(() => {
+      drawer.classList.add("open");
+      document.body.classList.add("equipment-drawer-open");
+      drawerClose.focus();
+    });
+  };
+
+  document.querySelectorAll(".equipment-row").forEach((row) => {
+    row.addEventListener("click", (event) => {
+      if (event.target.closest("a, button, input, select, textarea, label, form")) return;
+      openDrawer(row);
+    });
+    row.addEventListener("keydown", (event) => {
+      if (event.key !== "Enter" && event.key !== " ") return;
+      if (event.target.closest("a, button, input, select, textarea")) return;
+      event.preventDefault();
+      openDrawer(row);
+    });
+  });
+  if (drawerClose) drawerClose.addEventListener("click", closeDrawer);
+  if (drawerBackdrop) drawerBackdrop.addEventListener("click", closeDrawer);
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") closeDrawer();
+  });
+});
+</script>
 {% endblock %}
