@@ -80,6 +80,8 @@ def initialize_schema(db):
             status TEXT NOT NULL DEFAULT 'Activo',
             retirement_reason TEXT NOT NULL DEFAULT '',
             por_contrato INTEGER NOT NULL DEFAULT 0,
+            line_telephone TEXT NOT NULL DEFAULT '',
+            imei TEXT NOT NULL DEFAULT '',
             notes TEXT NOT NULL DEFAULT ''
         );
         CREATE TABLE IF NOT EXISTS equipment_movements (
@@ -215,6 +217,8 @@ def initialize_schema(db):
         "responsiva_file": "TEXT",
         "retirement_reason": "TEXT NOT NULL DEFAULT ''",
         "por_contrato": "INTEGER NOT NULL DEFAULT 0",
+        "line_telephone": "TEXT NOT NULL DEFAULT ''",
+        "imei": "TEXT NOT NULL DEFAULT ''",
         "notes": "TEXT NOT NULL DEFAULT ''",
     }
     for column, definition in new_columns.items():
@@ -386,13 +390,13 @@ def insert_equipment(db, values):
              processor, generation, operating_system, serial_number, name, area_id,
              entry_date, warranty_expiration, invoice_number, invoice_file, purchase_order_file,
              responsiva_file, provider_id, assigned_to, status, retirement_reason,
-             por_contrato, notes)
+             por_contrato, line_telephone, imei, notes)
         VALUES
             (:model, :equipment_type, :brand, :ram, :disk_space, :storage_type,
              :processor, :generation, :operating_system, :serial_number, :name, :area_id,
              :entry_date, :warranty_expiration, :invoice_number, :invoice_file, :purchase_order_file,
              :responsiva_file, :provider_id, :assigned_to, :status, :retirement_reason,
-             :por_contrato, :notes)
+             :por_contrato, :line_telephone, :imei, :notes)
         """,
         values,
     )
@@ -411,7 +415,7 @@ def update_equipment_admin(db, values):
             invoice_number=:invoice_number, purchase_order_file=:purchase_order_file,
             responsiva_file=:responsiva_file, provider_id=:provider_id,
             assigned_to=:assigned_to, status=:status, retirement_reason=:retirement_reason,
-            por_contrato=:por_contrato, notes=:notes
+            por_contrato=:por_contrato, line_telephone=:line_telephone, imei=:imei, notes=:notes
         WHERE id=:id
         """,
         values,
