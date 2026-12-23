@@ -1,0 +1,258 @@
+{% extends "base.html" %}
+{% block title %}Calendario · Mantenimiento{% endblock %}
+{% block content %}
+<div class="page-heading">
+  <div><div class="eyebrow">Mantenimiento</div><h1 class="h2 mb-1">Cronograma</h1></div>
+  <a class="btn btn-outline-secondary" href="{{ url_for('maintenance') }}">← Menú de mantenimiento</a>
+</div>
+<div class="maintenance-calendar-layout">
+  <aside class="maintenance-pending-panel" id="pending-panel">
+    <button class="btn btn-sm btn-outline-primary mb-2" id="toggle-pending" type="button">Ocultar pendientes</button>
+    <h2 class="h6">Equipos pendientes de programar</h2>
+    <div class="d-flex gap-2 mb-2">
+      <select class="form-select form-select-sm" id="pending-area"><option value="">Todas las áreas</option>{% for area in areas %}<option value="{{ area.name }}">{{ area.name }}</option>{% endfor %}</select>
+    </div>
+    <div id="pending-list"></div>
+  </aside>
+  <section class="maintenance-calendar-main">
+    <div class="d-flex flex-wrap justify-content-between align-items-center mb-3 gap-2">
+      <div class="d-flex gap-2">
+        <button class="btn btn-sm btn-outline-primary" id="calendar-prev" type="button">Anterior</button>
+        <button class="btn btn-sm btn-outline-primary" id="calendar-today" type="button">Hoy</button>
+        <button class="btn btn-sm btn-outline-primary" id="calendar-next" type="button">Siguiente</button>
+      </div>
+      <h2 class="h5 mb-0" id="calendar-title"></h2>
+      {% if can_edit %}<button class="btn btn-sm btn-primary" id="calendar-new" type="button">Programar equipo</button>{% endif %}
+    </div>
+    <div class="maintenance-calendar-grid" id="maintenance-calendar-grid"></div>
+  </section>
+</div>
+<dialog id="schedule-dialog" class="maintenance-schedule-dialog">
+  <form method="dialog" id="schedule-form">
+    <input type="hidden" id="schedule-csrf" value="{{ csrf_token }}">
+    <div class="d-flex justify-content-between align-items-center mb-3"><h2 class="h5 mb-0" id="schedule-title">Programar equipo</h2><button class="btn-close" id="schedule-close" type="button" aria-label="Cerrar"></button></div>
+    <input type="hidden" id="schedule-order-id">
+    <input type="hidden" id="schedule-original-date">
+    <div id="schedule-error" class="alert alert-danger py-2" hidden></div>
+    <label class="form-label">Fecha<input class="form-control" id="schedule-date" type="date" required></label>
+    <fieldset class="mt-2">
+      <legend class="form-label">Áreas</legend>
+      <div class="schedule-area-options" id="schedule-area-options">
+        {% for area in areas %}
+        <label class="schedule-check"><input type="checkbox" value="{{ area.id }}" data-area-name="{{ area.name }}"> {{ area.name }}</label>
+        {% endfor %}
+      </div>
+    </fieldset>
+    <fieldset class="mt-2">
+      <legend class="form-label">Equipos</legend>
+      <div class="schedule-equipment-options" id="schedule-equipment-options">
+        {% for item in equipment %}
+        <label class="schedule-check schedule-equipment-option" data-area="{{ item.area_id }}"><input type="checkbox" value="{{ item.id }}"> {{ item.name }} <small>({{ item.area_name if item.area_name is defined else '' }})</small></label>
+        {% endfor %}
+      </div>
+      <div class="form-text" id="schedule-equipment-help">Selecciona una o varias áreas para mostrar sus equipos.</div>
+    </fieldset>
+    <label class="form-label mt-2">Técnico<select class="form-select" id="schedule-technician"><option value="">Sin asignar</option></select></label>
+    <label class="form-label mt-2">Tipo de mantenimiento<select class="form-select" id="schedule-service-type">{% for service_type in service_types %}<option>{{ service_type }}</option>{% endfor %}</select></label>
+    <label class="form-label mt-2">Notas / observaciones<textarea class="form-control" id="schedule-notes" rows="3"></textarea></label>
+    <label class="form-label mt-2" id="schedule-status-wrap">Estado<select class="form-select" id="schedule-status"><option>Activa</option><option>Hecha</option><option>Archivada</option></select></label>
+    <div class="d-flex justify-content-end gap-2 mt-3"><button class="btn btn-light" id="schedule-cancel" type="button">Cancelar</button><button class="btn btn-primary" id="schedule-save" type="button">Guardar</button></div>
+  </form>
+</dialog>
+<dialog id="event-preview" class="maintenance-schedule-dialog">
+  <div class="d-flex justify-content-between align-items-center mb-3"><h2 class="h5 mb-0">Mantenimiento programado</h2><button class="btn-close" id="event-preview-close" aria-label="Cerrar"></button></div>
+  <dl class="row mb-3" id="event-preview-content"></dl>
+  <div class="d-flex justify-content-end gap-2">
+    <button class="btn btn-outline-danger" id="cancel-event" type="button">Cancelar programación</button>
+    <button class="btn btn-outline-danger" id="delete-event" type="button">Eliminar</button>
+    <a class="btn btn-primary" id="open-in-maintenance" href="#">Abrir en mantenimiento</a>
+  </div>
+</dialog>
+<div class="maintenance-calendar-toast" id="calendar-toast" role="status" aria-live="polite"></div>
+<script>
+document.addEventListener("DOMContentLoaded", () => {
+  const canEdit = {{ 'true' if can_edit else 'false' }};
+  const techniciansByArea = {{ technicians_by_area|tojson }};
+  const allTechnicians = {{ all_technicians|tojson }};
+  const grid = document.getElementById("maintenance-calendar-grid");
+  const title = document.getElementById("calendar-title");
+  const dialog = document.getElementById("schedule-dialog");
+  const dateInput = document.getElementById("schedule-date");
+  const areaOptions = document.getElementById("schedule-area-options");
+  const equipmentOptions = document.getElementById("schedule-equipment-options");
+  const equipmentHelp = document.getElementById("schedule-equipment-help");
+  const technicianSelect = document.getElementById("schedule-technician");
+  let current = new Date(); current.setDate(1); current.setHours(12,0,0,0);
+  let events = [];
+  function pad(n){ return String(n).padStart(2,"0"); }
+  function iso(d){ return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`; }
+  function toast(message){ const el=document.getElementById("calendar-toast"); el.textContent=message; el.classList.add("show"); setTimeout(()=>el.classList.remove("show"),3000); }
+  async function load(){
+    const month=`${current.getFullYear()}-${pad(current.getMonth()+1)}`;
+    title.textContent=current.toLocaleDateString("es",{month:"long",year:"numeric"});
+    const response=await fetch(`{{ url_for('maintenance_calendar_api') }}?month=${month}`);
+    const data=await response.json(); events=data.events || [];
+    render(data.pending_equipment || []);
+  }
+  function techniciansForEquipment(){
+    const checked=equipmentOptions.querySelector("input:checked");
+    const areaId=checked?.closest(".schedule-equipment-option")?.dataset.area;
+    technicianSelect.innerHTML='<option value="">Sin asignar</option>';
+    const assignedIds=new Set((techniciansByArea[String(areaId)] || []).map(technician=>String(technician.id)));
+    allTechnicians.forEach(technician=>{
+      const suffix=assignedIds.has(String(technician.id)) ? " (área asignada)" : "";
+      technicianSelect.insertAdjacentHTML("beforeend", `<option value="${technician.id}">${technician.username}${suffix}</option>`);
+    });
+  }
+  function filterEquipmentByArea(){
+    const selectedAreas=new Set(
+      Array.from(areaOptions.querySelectorAll("input:checked")).map(input=>input.value)
+    );
+    let visible=0;
+    equipmentOptions.querySelectorAll(".schedule-equipment-option").forEach(option=>{
+      const matches=selectedAreas.has(option.dataset.area);
+      option.hidden=!matches;
+      if(!matches){ option.querySelector("input").checked=false; }
+      if(matches) visible++;
+    });
+    equipmentHelp.textContent=visible
+      ? `${visible} equipo(s) disponible(s) en las áreas seleccionadas.`
+      : "Selecciona una o varias áreas para mostrar sus equipos.";
+    technicianSelect.innerHTML='<option value="">Sin asignar</option>';
+  }
+  function render(pending=[]){
+    const year=current.getFullYear(), month=current.getMonth();
+    const first=new Date(year,month,1), start=new Date(first); start.setDate(first.getDate()-((first.getDay()+6)%7));
+    grid.innerHTML="";
+    ["Lun","Mar","Mié","Jue","Vie","Sáb","Dom"].forEach(day=>{const h=document.createElement("div"); h.className="calendar-weekday"; h.textContent=day; grid.appendChild(h);});
+    for(let i=0;i<42;i++){
+      const day=new Date(start); day.setDate(start.getDate()+i);
+      const key=iso(day), cell=document.createElement("div");
+      cell.className="calendar-day"+(day.getMonth()!=month?" outside":"");
+      cell.dataset.date=key;
+      cell.innerHTML=`<div class="calendar-day-number">${day.getDate()}</div>`;
+      if(canEdit){
+        cell.classList.add("selectable-day");
+        const programHint=document.createElement("span");
+        programHint.className="calendar-program-hint";
+        programHint.textContent="+ Programar";
+        cell.appendChild(programHint);
+        cell.addEventListener("click",(event)=>{
+          if(event.target.closest(".calendar-event")) return;
+          openSchedule(key);
+        });
+        cell.addEventListener("dragover",e=>e.preventDefault());
+        cell.addEventListener("drop",e=>dropEvent(e,key));
+      }
+      events.filter(e=>e.date===key).forEach(event=>{
+        const el=document.createElement("button"); el.type="button"; el.className=`calendar-event status-${(event.status||"Activa").toLowerCase().replaceAll(" ","-")}`;
+        el.textContent=`${event.equipment} · ${event.technician}`; el.draggable=canEdit; el.dataset.id=event.id;
+        el.addEventListener("click",(e)=>{e.stopPropagation(); openExisting(event);});
+        el.addEventListener("dragstart",e=>{e.stopPropagation(); e.dataTransfer.setData("text/plain",event.id);});
+        cell.appendChild(el);
+      });
+      grid.appendChild(cell);
+    }
+    const areaFilter=document.getElementById("pending-area").value;
+    document.getElementById("pending-list").innerHTML=pending.filter(p=>!areaFilter||p.area===areaFilter).map(p=>`<button class="pending-equipment" type="button" draggable="${canEdit}" data-equipment-id="${p.id}">${p.name}<small>${p.area}</small></button>`).join("") || '<p class="small text-secondary">No hay equipos pendientes.</p>';
+  }
+  async function dropEvent(e,date){
+    e.preventDefault(); const id=e.dataTransfer.getData("text/plain");
+    if(!id) return;
+    const response=await fetch(`{{ url_for('maintenance_calendar_update', order_id=0) }}`.replace("/0","/"+id),{method:"POST",headers:{'Content-Type':'application/json'},body:JSON.stringify({csrf_token:document.getElementById("schedule-csrf").value,fecha_programada:date})});
+    if(response.ok){toast("Fecha reprogramada."); load();}else{toast("El cambio fue rechazado por el servidor.");}
+  }
+  async function openSchedule(date,equipmentId){
+    if(!canEdit) return;
+    document.getElementById("schedule-order-id").value="";
+    dateInput.value=date;
+    areaOptions.querySelectorAll("input").forEach(input=>input.checked=false);
+    equipmentOptions.querySelectorAll("input").forEach(input=>input.checked=false);
+    filterEquipmentByArea();
+    if(equipmentId){ const selected=equipmentOptions.querySelector(`input[value="${equipmentId}"]`); if(selected){selected.closest(".schedule-equipment-option").hidden=false; selected.checked=true;} }
+    document.getElementById("schedule-status-wrap").hidden=true;
+    document.getElementById("schedule-status").value="Activa";
+    document.getElementById("schedule-error").hidden=true;
+    dialog.showModal();
+  }
+  function openExisting(event){
+    const preview=document.getElementById("event-preview");
+    preview.dataset.orderId=event.id;
+    document.getElementById("event-preview-content").innerHTML=`
+      <dt class="col-4">Equipo</dt><dd class="col-8">${event.equipment}</dd>
+      <dt class="col-4">Área</dt><dd class="col-8">${event.area}</dd>
+      <dt class="col-4">Técnico</dt><dd class="col-8">${event.technician}</dd>
+      <dt class="col-4">Fecha</dt><dd class="col-8">${event.date}</dd>
+      <dt class="col-4">Estatus</dt><dd class="col-8">${event.status}</dd>`;
+    const editUrl="{{ url_for('service_order_edit', service_order_id=0) }}".replace("/0/editar","/"+event.id+"/editar").replace("/0","/"+event.id);
+    document.getElementById("open-in-maintenance").href=editUrl;
+    preview.showModal();
+  }
+  document.getElementById("event-preview-close").addEventListener("click",()=>document.getElementById("event-preview").close());
+  async function removeScheduledOrder(mode){
+    const preview=document.getElementById("event-preview");
+    const orderId=preview.dataset.orderId;
+    if(!orderId) return;
+    if(!window.confirm(mode==="delete"
+      ? "¿Eliminar definitivamente esta programación?"
+      : "¿Cancelar esta programación?")) return;
+    const response=await fetch(`{{ url_for('maintenance_calendar_cancel', order_id=0) }}`.replace("/0","/"+orderId),{
+      method:"POST",
+      headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({csrf_token:document.getElementById("schedule-csrf").value, mode})
+    });
+    const data=await response.json().catch(()=>({error:"No fue posible procesar la solicitud."}));
+    if(response.ok){
+      preview.close();
+      toast(mode==="delete" ? "Programación eliminada." : "Programación cancelada.");
+      load();
+    }else{
+      toast(data.error||"No fue posible cancelar la programación.");
+    }
+  }
+  document.getElementById("cancel-event").addEventListener("click",()=>removeScheduledOrder("cancel"));
+  document.getElementById("delete-event").addEventListener("click",()=>removeScheduledOrder("delete"));
+  document.getElementById("schedule-save").addEventListener("click",async()=>{
+    const id=document.getElementById("schedule-order-id").value;
+    const payload={
+      csrf_token:document.getElementById("schedule-csrf").value,
+      fecha_programada:dateInput.value,
+      usuario_asignado_id:technicianSelect.value,
+      status:document.getElementById("schedule-status").value
+    };
+    const url=id?`{{ url_for('maintenance_calendar_update', order_id=0) }}`.replace("/0","/"+id):"{{ url_for('maintenance_calendar_schedule') }}";
+    if(!id){
+      payload.area_ids=Array.from(areaOptions.querySelectorAll("input:checked")).map(input=>input.value);
+      payload.equipment_ids=Array.from(equipmentOptions.querySelectorAll("input:checked")).map(input=>input.value);
+      payload.service_type=document.getElementById("schedule-service-type").value;
+      payload.observations=document.getElementById("schedule-notes").value;
+      payload.status="Activa";
+    }
+    const response=await fetch(url,{method:"POST",headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
+    const data=await response.json().catch(()=>({error:"No fue posible leer la respuesta del servidor."}));
+    if(response.ok){dialog.close();toast("Calendario actualizado.");load();}else{
+      const error=document.getElementById("schedule-error");
+      error.textContent=data.error||"No fue posible guardar.";
+      error.hidden=false;
+      toast(data.error||"No fue posible guardar.");
+    }
+  });
+  document.getElementById("calendar-prev").addEventListener("click",()=>{current.setMonth(current.getMonth()-1);load();});
+  document.getElementById("calendar-next").addEventListener("click",()=>{current.setMonth(current.getMonth()+1);load();});
+  document.getElementById("calendar-today").addEventListener("click",()=>{current=new Date();current.setDate(1);load();});
+  document.getElementById("calendar-new").addEventListener("click",()=>openSchedule(iso(new Date())));
+  document.getElementById("pending-area").addEventListener("change",()=>load());
+  document.getElementById("toggle-pending").addEventListener("click",e=>{document.getElementById("pending-panel").classList.toggle("collapsed");e.target.textContent=document.getElementById("pending-panel").classList.contains("collapsed")?"Mostrar pendientes":"Ocultar pendientes";});
+  equipmentOptions.addEventListener("change",techniciansForEquipment);
+  areaOptions.addEventListener("change",filterEquipmentByArea);
+  const closeSchedule=()=>dialog.close();
+  document.getElementById("schedule-close").addEventListener("click",closeSchedule);
+  document.getElementById("schedule-cancel").addEventListener("click",closeSchedule);
+  dialog.addEventListener("click",(event)=>{
+    const rect=dialog.getBoundingClientRect();
+    if(event.target===dialog && (event.clientX<rect.left || event.clientX>rect.right || event.clientY<rect.top || event.clientY>rect.bottom)) closeSchedule();
+  });
+  load();
+});
+</script>
+{% endblock %}
